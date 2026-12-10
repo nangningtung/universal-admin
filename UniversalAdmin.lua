@@ -34,10 +34,13 @@ local CONFIG = {
 
 local S = {
 	god = false, fly = false, noclip = false, invis = false, fullbright = false,
-	esp = false, xray = false, infjump = false, clicktp = false, fog = false,
+	esp = false, espPlayers = false, espGens = false, espPallets = false, espVaults = false, espGates = false,
+	espStyle = "Box + Label", espPalette = "Neon",
+	xray = false, infjump = false, clicktp = false, fog = false,
 	sprint = false, guihide = false, fpsboost = false, sit = false,
 	speed = 16, jump = 50, fov = 70, gravity = 196.2, maxhp = 100, clock = 14, flyspeed = 60,
 	bodyscale = 1, antivoid = false, ragdoll = false,
+	vdAutoParry = false, vdMoonwalk = false, vdSurvFarm = false, vdKillFarm = false, vdAutoHeal = false,
 }
 local conns = {}
 local flyBG
@@ -222,7 +225,7 @@ content.Position = UDim2.new(0, 140, 0, 96)
 content.BackgroundTransparency = 1
 content.Parent = root
 
-local CATEGORIES = { "Character", "Movement", "World", "Players", "Server", "Extras" }
+local CATEGORIES = { "Character", "Movement", "World", "Players", "Server", "Violence District", "Extras" }
 local tabs, pages = {}, {}
 
 local function show(cat)
@@ -325,47 +328,283 @@ local function setXray(on)
 	end
 end
 
+local ESP_PALETTES = {
+	Neon = {
+		killer = Color3.fromRGB(255, 70, 70),
+		survivor = Color3.fromRGB(100, 220, 255),
+		gen = Color3.fromRGB(255, 220, 70),
+		pallet = Color3.fromRGB(255, 150, 50),
+		vault = Color3.fromRGB(190, 110, 255),
+		gate = Color3.fromRGB(90, 255, 140),
+	},
+	Pastel = {
+		killer = Color3.fromRGB(255, 145, 165),
+		survivor = Color3.fromRGB(150, 225, 255),
+		gen = Color3.fromRGB(255, 240, 150),
+		pallet = Color3.fromRGB(255, 195, 140),
+		vault = Color3.fromRGB(210, 175, 255),
+		gate = Color3.fromRGB(155, 245, 185),
+	},
+	["High Contrast"] = {
+		killer = Color3.fromRGB(255, 0, 0),
+		survivor = Color3.fromRGB(0, 255, 255),
+		gen = Color3.fromRGB(255, 255, 0),
+		pallet = Color3.fromRGB(255, 128, 0),
+		vault = Color3.fromRGB(255, 0, 255),
+		gate = Color3.fromRGB(0, 255, 0),
+	},
+	Monochrome = {
+		killer = Color3.fromRGB(255, 255, 255),
+		survivor = Color3.fromRGB(205, 205, 215),
+		gen = Color3.fromRGB(175, 175, 185),
+		pallet = Color3.fromRGB(150, 150, 160),
+		vault = Color3.fromRGB(125, 125, 135),
+		gate = Color3.fromRGB(235, 235, 240),
+	},
+	Cyberpunk = {
+		killer = Color3.fromRGB(255, 45, 145),
+		survivor = Color3.fromRGB(0, 240, 255),
+		gen = Color3.fromRGB(250, 230, 40),
+		pallet = Color3.fromRGB(255, 110, 40),
+		vault = Color3.fromRGB(160, 60, 255),
+		gate = Color3.fromRGB(50, 255, 170),
+	},
+}
+local ESP_STYLES = { "Box + Label", "Tracer + Label", "Highlight", "Minimal" }
+
+local vdCache = { t = 0, gens = {}, pallets = {}, vaults = {}, gates = {} }
+local function objPart(inst)
+	if inst:IsA("BasePart") then return inst end
+	if inst:IsA("Model") then return inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart") end
+	return nil
+end
+
+local function vdScanObjects(force)
+	local now = os.clock()
+	if not force and now - vdCache.t < 1.5 then return vdCache end
+	vdCache.t = now
+	vdCache.gens, vdCache.pallets, vdCache.vaults, vdCache.gates = {}, {}, {}, {}
+	local seen = {}
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if not charPart(d) and (d:IsA("Model") or d:IsA("BasePart")) then
+			local n = d.Name:lower()
+			local targetList
+			if n:find("generator", 1, true) or n == "gen" or n:match("^gen[%d_]") then
+				targetList = vdCache.gens
+			elseif n:find("pallet", 1, true) then
+				targetList = vdCache.pallets
+			elseif n:find("vault", 1, true) or n:find("window", 1, true) then
+				targetList = vdCache.vaults
+			elseif n:find("gate", 1, true) or n:find("exit", 1, true) then
+				targetList = vdCache.gates
+			end
+			if targetList then
+				local key = d:IsA("BasePart") and d.Parent and d.Parent:IsA("Model") and d.Parent or d
+				if not seen[key] and objPart(key) then
+					seen[key] = true
+					table.insert(targetList, key)
+				end
+			end
+		end
+	end
+	return vdCache
+end
+
+local function isKillerPlayer(pl)
+	if not pl then return false end
+	if pl.Team and pl.Team.Name:lower():find("killer", 1, true) then return true end
+	local role = pl:GetAttribute("Role") or pl:GetAttribute("Team")
+	if type(role) == "string" and role:lower():find("killer", 1, true) then return true end
+	if pl:GetAttribute("IsKiller") == true then return true end
+	for _, container in ipairs({ pl.Character, pl:FindFirstChild("Backpack") }) do
+		if container then
+			for _, item in ipairs(container:GetChildren()) do
+				if item:IsA("Tool") then
+					local tn = item.Name:lower()
+					if tn:find("knife", 1, true) or tn:find("blade", 1, true) or tn:find("axe", 1, true)
+						or tn:find("machete", 1, true) or tn:find("killer", 1, true) or tn:find("weapon", 1, true) then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 local espObjs = {}
+local espInsts = {}
 local function dropEsp()
 	for _, t in pairs(espObjs) do
-		pcall(function() t.box:Remove() end)
-		pcall(function() t.label:Remove() end)
+		pcall(function() if t.box then t.box:Remove() end end)
+		pcall(function() if t.line then t.line:Remove() end end)
+		pcall(function() if t.label then t.label:Remove() end end)
 	end
 	espObjs = {}
+	for _, b in pairs(espInsts) do
+		pcall(function() if b.hl then b.hl:Destroy() end end)
+		pcall(function() if b.bb then b.bb:Destroy() end end)
+	end
+	espInsts = {}
+end
+
+local function anyEspEnabled()
+	return S.esp or S.espPlayers or S.espGens or S.espPallets or S.espVaults or S.espGates
+end
+
+local function setDrawVisible(t, v)
+	if t.box then t.box.Visible = v end
+	if t.line then t.line.Visible = v end
+	if t.label then t.label.Visible = v end
 end
 
 local function stepEsp()
-	if not Drawing then return end
-	for _, pl in ipairs(Players:GetPlayers()) do
-		if pl ~= LP then
-			local t = espObjs[pl]
-			if not t then
-				t = { box = Drawing.new("Square"), label = Drawing.new("Text") }
-				t.box.Thickness = 1
-				t.box.Color = Color3.fromRGB(120, 230, 160)
-				t.label.Size = 14
-				t.label.Center = true
-				t.label.Outline = true
-				t.label.Color = Color3.fromRGB(120, 230, 160)
-				espObjs[pl] = t
+	local pal = ESP_PALETTES[S.espPalette] or ESP_PALETTES.Neon
+	local style = S.espStyle or "Box + Label"
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+
+	local targets = {}
+	if S.esp or S.espPlayers then
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= LP then
+				local hrp = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+				if hrp then
+					local killer = isKillerPlayer(pl)
+					table.insert(targets, {
+						key = pl,
+						adornee = pl.Character,
+						part = hrp,
+						text = pl.Name .. (killer and " [KILLER]" or ""),
+						color = killer and pal.killer or pal.survivor,
+						scale = 1.6,
+					})
+				end
 			end
-			local hrp = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
-			local pos, onScreen
-			if hrp then pos, onScreen = Workspace.CurrentCamera:WorldToViewportPoint(hrp.Position) end
-			if hrp and onScreen then
-				local dist = (Workspace.CurrentCamera.CFrame.Position - hrp.Position).Magnitude
-				local h = 1e4 / pos.Z * 1.6
-				local w = h * 0.55
+		end
+	end
+
+	if S.espGens or S.espPallets or S.espVaults or S.espGates then
+		local cache = vdScanObjects(false)
+		local function pushList(enabled, list, tag, col)
+			if not enabled then return end
+			for _, obj in ipairs(list) do
+				if obj.Parent then
+					local p = objPart(obj)
+					if p then
+						local prog = obj:GetAttribute("Progress")
+						local suffix = type(prog) == "number" and (" " .. math.floor(prog) .. "%") or ""
+						table.insert(targets, {
+							key = obj,
+							adornee = obj,
+							part = p,
+							text = tag .. suffix,
+							color = col,
+							scale = 1.0,
+						})
+					end
+				end
+			end
+		end
+		pushList(S.espGens, cache.gens, "Gen", pal.gen)
+		pushList(S.espPallets, cache.pallets, "Pallet", pal.pallet)
+		pushList(S.espVaults, cache.vaults, "Vault", pal.vault)
+		pushList(S.espGates, cache.gates, "Gate", pal.gate)
+	end
+
+	local activeKeys = {}
+	if style == "Highlight" then
+		for _, tg in ipairs(targets) do
+			activeKeys[tg.key] = true
+			local b = espInsts[tg.key]
+			if not b then
+				local hl = Instance.new("Highlight")
+				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				hl.FillTransparency = 0.65
+				hl.OutlineTransparency = 0
+				hl.Parent = tg.adornee
+
+				local bb = Instance.new("BillboardGui")
+				bb.Size = UDim2.new(0, 120, 0, 24)
+				bb.AlwaysOnTop = true
+				bb.StudsOffset = Vector3.new(0, 2.5, 0)
+				bb.Parent = tg.part
+				local tl = Instance.new("TextLabel")
+				tl.Size = UDim2.new(1, 0, 1, 0)
+				tl.BackgroundTransparency = 1
+				tl.Font = Enum.Font.GothamBold
+				tl.TextSize = 12
+				tl.TextStrokeTransparency = 0.2
+				tl.Parent = bb
+				b = { hl = hl, bb = bb, tl = tl }
+				espInsts[tg.key] = b
+			end
+			b.hl.FillColor = tg.color
+			b.hl.OutlineColor = tg.color
+			local dist = (cam.CFrame.Position - tg.part.Position).Magnitude
+			b.tl.TextColor3 = tg.color
+			b.tl.Text = tg.text .. " [" .. math.floor(dist) .. "m]"
+		end
+		for k, b in pairs(espInsts) do
+			if not activeKeys[k] then
+				pcall(function() b.hl:Destroy() end)
+				pcall(function() b.bb:Destroy() end)
+				espInsts[k] = nil
+			end
+		end
+		return
+	end
+
+	if not Drawing then return end
+	local vp = cam.ViewportSize or Vector2.new(1280, 720)
+	local origin = Vector2.new(vp.X / 2, vp.Y)
+	for _, tg in ipairs(targets) do
+		activeKeys[tg.key] = true
+		local t = espObjs[tg.key]
+		if not t then
+			t = {
+				box = Drawing.new("Square"),
+				line = Drawing.new("Line"),
+				label = Drawing.new("Text"),
+			}
+			t.box.Thickness = 1.5
+			t.line.Thickness = 1.5
+			t.label.Size = 14
+			t.label.Center = true
+			t.label.Outline = true
+			espObjs[tg.key] = t
+		end
+		local pos, onScreen = cam:WorldToViewportPoint(tg.part.Position)
+		if onScreen and pos.Z > 0 then
+			local dist = (cam.CFrame.Position - tg.part.Position).Magnitude
+			local h = math.clamp(1e4 / pos.Z * tg.scale, 12, 260)
+			local w = h * 0.55
+			t.box.Color = tg.color
+			t.line.Color = tg.color
+			t.label.Color = tg.color
+			t.box.Visible = (style == "Box + Label")
+			if t.box.Visible then
 				t.box.Size = Vector2.new(w, h)
 				t.box.Position = Vector2.new(pos.X - w / 2, pos.Y - h / 2)
-				t.box.Visible = true
-				t.label.Text = pl.Name .. " [" .. math.floor(dist) .. "m]"
-				t.label.Position = Vector2.new(pos.X, pos.Y - h / 2 - 16)
-				t.label.Visible = true
-			else
-				t.box.Visible = false
-				t.label.Visible = false
 			end
+			t.line.Visible = (style == "Tracer + Label")
+			if t.line.Visible then
+				t.line.From = origin
+				t.line.To = Vector2.new(pos.X, pos.Y)
+			end
+			t.label.Text = tg.text .. " [" .. math.floor(dist) .. "m]"
+			t.label.Position = Vector2.new(pos.X, pos.Y - h / 2 - 16)
+			t.label.Visible = true
+		else
+			setDrawVisible(t, false)
+		end
+	end
+	for k, t in pairs(espObjs) do
+		if not activeKeys[k] then
+			pcall(function() t.box:Remove() end)
+			pcall(function() t.line:Remove() end)
+			pcall(function() t.label:Remove() end)
+			espObjs[k] = nil
 		end
 	end
 end
@@ -573,6 +812,259 @@ local function killAllPlayers()
 	toast("Killed all players")
 end
 
+-- VIOLENCE DISTRICT HELPERS
+-- ponytail: generic Workspace/Remote heuristics; upgrade to exact PlaceId remote names if game updates
+local function firePrompt(obj)
+	if not obj then return false end
+	local pp = obj:IsA("ProximityPrompt") and obj or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+	if not pp or not pp.Enabled then return false end
+	if fireproximityprompt then
+		pcall(function() fireproximityprompt(pp) end)
+	else
+		pcall(function()
+			pp:InputHoldBegin()
+			task.delay(math.min(pp.HoldDuration or 0.1, 0.25), function()
+				pcall(function() pp:InputHoldEnd() end)
+			end)
+		end)
+	end
+	return true
+end
+
+local function fireRemoteByName(pattern)
+	for _, r in ipairs(ReplicatedStorage:GetDescendants()) do
+		if r:IsA("RemoteEvent") and r.Name:lower():find(pattern, 1, true) then
+			pcall(function() r:FireServer() end)
+			return true
+		end
+	end
+	return false
+end
+
+local function setRagdoll(on)
+	S.ragdoll = on
+	local _, h = char()
+	if not h then return end
+	h.PlatformStand = on
+	pcall(function()
+		h:ChangeState(on and Enum.HumanoidStateType.Physics or Enum.HumanoidStateType.GettingUp)
+	end)
+end
+
+local function giveToolPicker()
+	local found, seen = {}, {}
+	for _, container in ipairs({ ReplicatedStorage, game:GetService("StarterPack"), Workspace }) do
+		for _, d in ipairs(container:GetDescendants()) do
+			if d:IsA("Tool") and not seen[d.Name] then
+				seen[d.Name] = true
+				table.insert(found, { label = d.Name .. " (" .. container.Name .. ")", value = d })
+			end
+		end
+	end
+	if #found == 0 then return toast("no tools found in game", true) end
+	table.sort(found, function(a, b) return a.label < b.label end)
+	openChoice("Give Tool", found, function(tool)
+		local bp = LP:FindFirstChild("Backpack")
+		if bp and tool then
+			pcall(function() tool:Clone().Parent = bp end)
+			toast("gave " .. tool.Name)
+		end
+	end)
+end
+
+local function vdGun()
+	local c, h = char()
+	local bp = LP:FindFirstChild("Backpack")
+	local function isGun(t)
+		local n = t.Name:lower()
+		return n:find("gun", 1, true) or n:find("pistol", 1, true) or n:find("rifle", 1, true) or n:find("revolver", 1, true)
+	end
+	local tool
+	if c then
+		for _, t in ipairs(c:GetChildren()) do
+			if t:IsA("Tool") and isGun(t) then tool = t break end
+		end
+	end
+	if not tool and bp then
+		for _, t in ipairs(bp:GetChildren()) do
+			if t:IsA("Tool") and isGun(t) then tool = t break end
+		end
+	end
+	if not tool and bp then
+		for _, container in ipairs({ ReplicatedStorage, game:GetService("StarterPack"), Workspace }) do
+			for _, d in ipairs(container:GetDescendants()) do
+				if d:IsA("Tool") and isGun(d) then
+					tool = d:Clone()
+					tool.Parent = bp
+					break
+				end
+			end
+			if tool then break end
+		end
+	end
+	if not tool then return toast("no gun tool found", true) end
+	if h then pcall(function() h:EquipTool(tool) end) end
+	pcall(function() tool:Activate() end)
+	toast("equipped " .. tool.Name)
+end
+
+local function instantEscape()
+	local _, _, hrp = char()
+	if not hrp then return toast("no character", true) end
+	local cache = vdScanObjects(true)
+	local best, bestDist = nil, math.huge
+	for _, g in ipairs(cache.gates) do
+		local p = objPart(g)
+		if p then
+			local d = (p.Position - hrp.Position).Magnitude
+			if d < bestDist then best, bestDist = g, d end
+		end
+	end
+	if not best then return toast("no exit gate found", true) end
+	local gp = objPart(best)
+	hrp.CFrame = gp.CFrame + Vector3.new(0, 3, 0)
+	firePrompt(best)
+	if firetouchinterest then
+		pcall(function()
+			firetouchinterest(hrp, gp, 0)
+			firetouchinterest(hrp, gp, 1)
+		end)
+	end
+	toast("teleported to exit gate")
+end
+
+local vdStepT = { parry = 0, heal = 0, surv = 0, kill = 0 }
+local function stepViolenceDistrict()
+	local c, h, hrp = char()
+	if not c or not h or not hrp then return end
+	local now = os.clock()
+
+	if S.vdMoonwalk then
+		if h.MoveDirection.Magnitude > 0.05 then
+			h.AutoRotate = false
+			local back = Vector3.new(-h.MoveDirection.X, 0, -h.MoveDirection.Z)
+			if back.Magnitude > 0.01 then
+				hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + back)
+			end
+		else
+			h.AutoRotate = true
+		end
+	end
+
+	if S.vdAutoParry and now - vdStepT.parry > 0.14 then
+		vdStepT.parry = now
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= LP then
+				local _, oh, ohrp = charOfPlayer(pl)
+				if ohrp and oh and oh.Health > 0 and (ohrp.Position - hrp.Position).Magnitude <= 14 then
+					if isKillerPlayer(pl) or (pl.Character and pl.Character:FindFirstChildOfClass("Tool")) then
+						if not fireRemoteByName("parry") and not fireRemoteByName("block") then
+							local tool = c:FindFirstChildOfClass("Tool")
+							if tool then pcall(function() tool:Activate() end) end
+							if keypress then pcall(function() keypress(0x46); task.delay(0.05, function() keyrelease(0x46) end) end) end
+						end
+						break
+					end
+				end
+			end
+		end
+	end
+
+	if S.vdAutoHeal and now - vdStepT.heal > 0.35 then
+		vdStepT.heal = now
+		if h.Health < h.MaxHealth then
+			local healed = false
+			for _, container in ipairs({ c, LP:FindFirstChild("Backpack") }) do
+				if container then
+					for _, t in ipairs(container:GetChildren()) do
+						if t:IsA("Tool") and (t.Name:lower():find("med", 1, true) or t.Name:lower():find("heal", 1, true)) then
+							pcall(function() h:EquipTool(t); t:Activate() end)
+							healed = true
+							break
+						end
+					end
+				end
+				if healed then break end
+			end
+			if not healed then
+				for _, d in ipairs(Workspace:GetDescendants()) do
+					if d:IsA("ProximityPrompt") and d.Enabled then
+						local act = (d.ActionText .. " " .. d.ObjectText):lower()
+						if act:find("heal", 1, true) or act:find("med", 1, true) then
+							firePrompt(d)
+							healed = true
+							break
+						end
+					end
+				end
+			end
+			if not healed then fireRemoteByName("heal") end
+		end
+	end
+
+	if S.vdSurvFarm and now - vdStepT.surv > 0.4 then
+		vdStepT.surv = now
+		local cache = vdScanObjects(false)
+		local dangerPos = nil
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= LP and isKillerPlayer(pl) then
+				local _, _, ohrp = charOfPlayer(pl)
+				if ohrp and (ohrp.Position - hrp.Position).Magnitude < 26 then
+					dangerPos = ohrp.Position
+					break
+				end
+			end
+		end
+		local bestGen, bestScore = nil, dangerPos and -1 or math.huge
+		for _, gen in ipairs(cache.gens) do
+			local gp = objPart(gen)
+			local pp = gen:FindFirstChildWhichIsA("ProximityPrompt", true)
+			local prog = gen:GetAttribute("Progress")
+			local done = (type(prog) == "number" and prog >= 100) or (pp and not pp.Enabled)
+			if gp and not done then
+				local score = dangerPos and (gp.Position - dangerPos).Magnitude or (gp.Position - hrp.Position).Magnitude
+				if (dangerPos and score > bestScore) or (not dangerPos and score < bestScore) then
+					bestGen, bestScore = gen, score
+				end
+			end
+		end
+		if bestGen then
+			local gp = objPart(bestGen)
+			if (gp.Position - hrp.Position).Magnitude > 6 then
+				hrp.CFrame = gp.CFrame * CFrame.new(0, 2, 4)
+			end
+			firePrompt(bestGen)
+		elseif #cache.gates > 0 then
+			instantEscape()
+		end
+	end
+
+	if S.vdKillFarm and now - vdStepT.kill > 0.25 then
+		vdStepT.kill = now
+		local bestPl, bestDist = nil, math.huge
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= LP and not isKillerPlayer(pl) then
+				local _, oh, ohrp = charOfPlayer(pl)
+				if oh and oh.Health > 0 and ohrp then
+					local d = (ohrp.Position - hrp.Position).Magnitude
+					if d < bestDist then bestPl, bestDist = ohrp, d end
+				end
+			end
+		end
+		if bestPl then
+			hrp.CFrame = bestPl.CFrame * CFrame.new(0, 0, 2.5)
+			local tool = c:FindFirstChildOfClass("Tool")
+			if not tool then
+				local bp = LP:FindFirstChild("Backpack")
+				tool = bp and bp:FindFirstChildOfClass("Tool")
+				if tool then pcall(function() h:EquipTool(tool) end) end
+			end
+			if tool then pcall(function() tool:Activate() end) end
+			pcall(function() game:GetService("VirtualUser"):ClickButton1(Vector2.new()) end)
+		end
+	end
+end
+
 local function setBodyScale(scale)
 	local _, h = char()
 	if not h then return end
@@ -605,6 +1097,100 @@ local function closePicker()
 	if activePicker then
 		pcall(function() activePicker:Destroy() end)
 		activePicker = nil
+	end
+end
+
+local function openChoice(titleText, items, onPick)
+	closePicker()
+	local overlay = Instance.new("Frame")
+	overlay.Name = "UAPicker"
+	overlay.Size = UDim2.new(1, 0, 1, 0)
+	overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	overlay.BackgroundTransparency = 0.45
+	overlay.ZIndex = 30
+	overlay.Parent = root
+	activePicker = overlay
+
+	local backdrop = Instance.new("TextButton")
+	backdrop.Name = "Backdrop"
+	backdrop.Size = UDim2.new(1, 0, 1, 0)
+	backdrop.BackgroundTransparency = 1
+	backdrop.Text = ""
+	backdrop.ZIndex = 30
+	backdrop.Parent = overlay
+	backdrop.MouseButton1Click:Connect(function() closePicker() end)
+
+	local box = Instance.new("Frame")
+	box.Size = UDim2.new(0, 360, 0, 320)
+	box.Position = UDim2.new(0.5, -180, 0.5, -160)
+	box.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+	box.ZIndex = 31
+	box.Parent = overlay
+	corner(box, 8)
+	stroke(box)
+
+	local head = Instance.new("TextLabel")
+	head.Size = UDim2.new(1, -60, 0, 24)
+	head.Position = UDim2.new(0, 12, 0, 8)
+	head.BackgroundTransparency = 1
+	head.Font = Enum.Font.GothamBold
+	head.TextSize = 13
+	head.TextColor3 = Color3.fromRGB(235, 235, 245)
+	head.TextXAlignment = Enum.TextXAlignment.Left
+	head.ZIndex = 32
+	head.Text = titleText
+	head.Parent = box
+
+	local close = Instance.new("TextButton")
+	close.Size = UDim2.new(0, 24, 0, 24)
+	close.Position = UDim2.new(1, -32, 0, 8)
+	close.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+	close.Text = "x"
+	close.Font = Enum.Font.GothamBold
+	close.TextSize = 12
+	close.TextColor3 = Color3.fromRGB(230, 230, 240)
+	close.ZIndex = 32
+	close.Parent = box
+	corner(close, 5)
+	close.MouseButton1Click:Connect(function() closePicker() end)
+
+	local list = Instance.new("ScrollingFrame")
+	list.Size = UDim2.new(1, -24, 1, -48)
+	list.Position = UDim2.new(0, 12, 0, 38)
+	list.BackgroundTransparency = 1
+	list.BorderSizePixel = 0
+	list.ScrollBarThickness = 4
+	list.CanvasSize = UDim2.new(0, 0, 0, 0)
+	list.ZIndex = 31
+	list.Parent = box
+	pcall(function() list.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
+	local lay = Instance.new("UIListLayout")
+	lay.Padding = UDim.new(0, 4)
+	lay.Parent = list
+	lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		list.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 6)
+	end)
+
+	for _, it in ipairs(items) do
+		local label = type(it) == "table" and it.label or tostring(it)
+		local val = type(it) == "table" and it.value or it
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(1, -6, 0, 28)
+		b.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+		b.Text = label
+		b.Font = Enum.Font.GothamMedium
+		b.TextSize = 12
+		b.TextColor3 = Color3.fromRGB(220, 220, 235)
+		b.TextXAlignment = Enum.TextXAlignment.Left
+		b.ZIndex = 32
+		b.Parent = list
+		corner(b, 5)
+		local bp = Instance.new("UIPadding", b)
+		bp.PaddingLeft = UDim.new(0, 8)
+		b.MouseButton1Click:Connect(function()
+			closePicker()
+			onPick(val, it)
+		end)
 	end
 end
 
@@ -977,7 +1563,10 @@ end)
 add("Players", "Player ESP", "toggle", false, function(v)
 	S.esp = v
 	dropEsp()
-	if v and not Drawing then toast("executor has no Drawing API", true) end
+	if v and not Drawing and S.espStyle ~= "Highlight" then
+		S.espStyle = "Highlight"
+		toast("no Drawing API, using Highlight")
+	end
 end)
 add("Players", "Player List", "button", nil, playerList)
 add("Players", "Teleport To Player", "button", nil, function() openPicker("players") end)
@@ -999,11 +1588,206 @@ add("Extras", "Reload Admin", "button", nil, function()
 end)
 add("Extras", "Unload Admin", "button", nil, function() _G.__UA_core.unload() end)
 
+-- KEYBINDS & CONFIG PROFILES
+local toggleControls, sliderControls = {}, {}
+local keybinds = { ["Toggle Panel"] = CONFIG.TOGGLE_KEY }
+local pendingBind = nil
+
+local function setToggleState(name, val)
+	local ctrl = toggleControls[name]
+	if not ctrl then return end
+	ctrl.feature.value = val
+	ctrl.paint()
+	pcall(ctrl.feature.onChange, val)
+end
+
+local function setSliderState(name, val)
+	local ctrl = sliderControls[name]
+	if not ctrl then return end
+	ctrl.setValue(val)
+end
+
+local BINDABLE = {
+	"Toggle Panel",
+	"Auto Parry",
+	"Auto Moonwalk",
+	"Survivor Auto Farm",
+	"Killer Auto Farm",
+	"Instant Escape",
+	"Auto Heal",
+	"ESP: Players",
+	"ESP: Generators",
+	"ESP: Pallets",
+	"ESP: Vaults",
+	"ESP: Gates",
+	"Fly",
+	"Noclip",
+	"God Mode",
+	"Player ESP",
+}
+
+local function openKeybindManager()
+	local items = {}
+	for _, name in ipairs(BINDABLE) do
+		local kc = keybinds[name]
+		local keyText = kc and kc.Name or "None"
+		table.insert(items, { label = name .. "   [" .. keyText .. "]", value = name })
+	end
+	openChoice("Keybind Manager (click to bind)", items, function(name)
+		pendingBind = name
+		toast("Press key for " .. name .. " (Esc = clear)")
+	end)
+end
+
+local PROFILE_DIR = "UniversalAdmin"
+local PROFILE_FILE = PROFILE_DIR .. "/profiles.json"
+local HttpService = game:GetService("HttpService")
+_G.__UA_profiles = _G.__UA_profiles or {}
+
+local function readProfiles()
+	if isfile and readfile then
+		local ok, raw = pcall(function()
+			if isfile(PROFILE_FILE) then return readfile(PROFILE_FILE) end
+			return nil
+		end)
+		if ok and type(raw) == "string" and #raw > 0 then
+			local okDec, tbl = pcall(function() return HttpService:JSONDecode(raw) end)
+			if okDec and type(tbl) == "table" then
+				_G.__UA_profiles = tbl
+				return tbl
+			end
+		end
+	end
+	return _G.__UA_profiles
+end
+
+local function writeProfiles(tbl)
+	_G.__UA_profiles = tbl
+	if writefile then
+		pcall(function()
+			if isfolder and makefolder and not isfolder(PROFILE_DIR) then makefolder(PROFILE_DIR) end
+			writefile(PROFILE_FILE, HttpService:JSONEncode(tbl))
+		end)
+	end
+end
+
+local function exportState()
+	local kb = {}
+	for k, kc in pairs(keybinds) do
+		if kc then kb[k] = kc.Name end
+	end
+	local toggles, slides = {}, {}
+	for name, ctrl in pairs(toggleControls) do toggles[name] = ctrl.feature.value end
+	for name, ctrl in pairs(sliderControls) do slides[name] = ctrl.feature.value end
+	return {
+		espStyle = S.espStyle,
+		espPalette = S.espPalette,
+		toggles = toggles,
+		slides = slides,
+		keybinds = kb,
+	}
+end
+
+local function applyProfileData(data)
+	if type(data) ~= "table" then return end
+	if data.espStyle then S.espStyle = data.espStyle end
+	if data.espPalette then S.espPalette = data.espPalette end
+	dropEsp()
+	for name, val in pairs(data.toggles or {}) do setToggleState(name, val == true) end
+	for name, val in pairs(data.slides or {}) do setSliderState(name, val) end
+	if type(data.keybinds) == "table" then
+		keybinds = {}
+		for k, kn in pairs(data.keybinds) do
+			local okKc, kc = pcall(function() return Enum.KeyCode[kn] end)
+			if okKc and kc then keybinds[k] = kc end
+		end
+		if not keybinds["Toggle Panel"] then keybinds["Toggle Panel"] = CONFIG.TOGGLE_KEY end
+	end
+end
+
 -- VIOLENCE DISTRICT CATEGORY
-add("Violence District", "Gun", "button", nil, function() toast("Gun feature - coming soon", true) end)
-add("Violence District", "Ragdoll", "toggle", false, function(v) S.ragdoll = v end)
-add("Violence District", "Give Tool", "button", nil, function() toast("Tool give - coming soon", true) end)
-add("Violence District", "Kill All", "button", nil, function() killAllPlayers() end)
+add("Violence District", "Auto Parry", "toggle", false, function(v) S.vdAutoParry = v end)
+add("Violence District", "Auto Moonwalk", "toggle", false, function(v)
+	S.vdMoonwalk = v
+	if not v then
+		local _, h = char()
+		if h then h.AutoRotate = true end
+	end
+end)
+add("Violence District", "Survivor Auto Farm", "toggle", false, function(v) S.vdSurvFarm = v end)
+add("Violence District", "Killer Auto Farm", "toggle", false, function(v) S.vdKillFarm = v end)
+add("Violence District", "Instant Escape", "button", nil, instantEscape)
+add("Violence District", "Auto Heal", "toggle", false, function(v) S.vdAutoHeal = v end)
+add("Violence District", "ESP: Players", "toggle", false, function(v) S.espPlayers = v; dropEsp() end)
+add("Violence District", "ESP: Generators", "toggle", false, function(v) S.espGens = v; dropEsp() end)
+add("Violence District", "ESP: Pallets", "toggle", false, function(v) S.espPallets = v; dropEsp() end)
+add("Violence District", "ESP: Vaults", "toggle", false, function(v) S.espVaults = v; dropEsp() end)
+add("Violence District", "ESP: Gates", "toggle", false, function(v) S.espGates = v; dropEsp() end)
+add("Violence District", "ESP Style", "button", nil, function()
+	local items = {}
+	for _, st in ipairs(ESP_STYLES) do
+		table.insert(items, { label = st .. (S.espStyle == st and "  [active]" or ""), value = st })
+	end
+	openChoice("ESP Style", items, function(st)
+		if st ~= "Highlight" and not Drawing then
+			toast("no Drawing API, using Highlight", true)
+			st = "Highlight"
+		end
+		S.espStyle = st
+		dropEsp()
+		toast("ESP Style: " .. st)
+	end)
+end)
+add("Violence District", "ESP Color Palette", "button", nil, function()
+	local items = {}
+	for name in pairs(ESP_PALETTES) do
+		table.insert(items, { label = name .. (S.espPalette == name and "  [active]" or ""), value = name })
+	end
+	table.sort(items, function(a, b) return a.value < b.value end)
+	openChoice("ESP Color Palette", items, function(name)
+		S.espPalette = name
+		dropEsp()
+		toast("ESP Palette: " .. name)
+	end)
+end)
+add("Violence District", "Keybind Manager", "button", nil, openKeybindManager)
+add("Violence District", "Save Config Profile", "button", nil, function()
+	dialog("Save Config Profile", { { name = "Profile Name", type = "text", default = "default" } }, function(vals)
+		local pname = tostring(vals[1] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if pname == "" then return toast("invalid profile name", true) end
+		local all = readProfiles()
+		all[pname] = exportState()
+		writeProfiles(all)
+		toast("saved profile: " .. pname)
+	end)
+end)
+add("Violence District", "Load Config Profile", "button", nil, function()
+	local all = readProfiles()
+	local items = {}
+	for pname in pairs(all) do table.insert(items, { label = pname, value = pname }) end
+	table.sort(items, function(a, b) return a.value < b.value end)
+	if #items == 0 then return toast("no saved profiles", true) end
+	openChoice("Load Config Profile", items, function(pname)
+		applyProfileData(all[pname])
+		toast("loaded profile: " .. pname)
+	end)
+end)
+add("Violence District", "Delete Config Profile", "button", nil, function()
+	local all = readProfiles()
+	local items = {}
+	for pname in pairs(all) do table.insert(items, { label = pname, value = pname }) end
+	table.sort(items, function(a, b) return a.value < b.value end)
+	if #items == 0 then return toast("no saved profiles", true) end
+	openChoice("Delete Config Profile", items, function(pname)
+		all[pname] = nil
+		writeProfiles(all)
+		toast("deleted profile: " .. pname)
+	end)
+end)
+add("Violence District", "Gun", "button", nil, vdGun)
+add("Violence District", "Ragdoll", "toggle", false, setRagdoll)
+add("Violence District", "Give Tool", "button", nil, giveToolPicker)
+add("Violence District", "Kill All", "button", nil, killAllPlayers)
 
 -- ROW BUILDERS
 local rowByFeature = {}
@@ -1085,6 +1869,7 @@ local function buildToggle(page, f)
 		local ok, err = pcall(f.onChange, f.value)
 		if not ok then toast(tostring(err), true) end
 	end)
+	toggleControls[f.name] = { feature = f, paint = paint }
 	return row
 end
 
@@ -1133,15 +1918,22 @@ local function buildSlider(page, f)
 	local dragging = false
 	fill.Size = UDim2.new(math.clamp((f.value - lo) / (hi - lo), 0, 1), 0, 1, 0)
 
-	local function setFrom(x)
-		local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-		local v = math.floor(lo + (hi - lo) * rel)
+	local function setValue(v)
+		v = math.clamp(math.floor(tonumber(v) or lo), lo, hi)
 		if f.name == "Gravity" then v = math.floor(v / 5) * 5 end
+		local rel = math.clamp((v - lo) / (hi - lo), 0, 1)
 		f.value = v
 		fill.Size = UDim2.new(rel, 0, 1, 0)
 		lbl.Text = f.name .. ": " .. v
 		pcall(f.onChange, v)
 	end
+
+	local function setFrom(x)
+		local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		setValue(lo + (hi - lo) * rel)
+	end
+
+	sliderControls[f.name] = { feature = f, setValue = setValue }
 
 	bar.InputBegan:Connect(function(i)
 		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -1162,6 +1954,7 @@ local function buildSlider(page, f)
 	return row
 end
 
+local featureByName = {}
 for _, f in ipairs(features) do
 	local page = pages[f.cat]
 	local row
@@ -1169,6 +1962,7 @@ for _, f in ipairs(features) do
 	elseif f.kind == "slide" then row = buildSlider(page, f)
 	else row = buildButton(page, f.name, f.onChange) end
 	rowByFeature[f] = row
+	featureByName[f.name] = f
 end
 
 searchBox:GetPropertyChangedSignal("Text"):Connect(function()
@@ -1494,7 +2288,10 @@ track(RunService.RenderStepped:Connect(function(dt)
 			if dir.Magnitude > 0 then hrp.CFrame += dir.Unit * S.flyspeed * dt * 3 end
 		end
 	end
-	if S.esp then stepEsp() end
+	if anyEspEnabled() then stepEsp() end
+	if S.vdAutoParry or S.vdMoonwalk or S.vdSurvFarm or S.vdKillFarm or S.vdAutoHeal then
+		stepViolenceDistrict()
+	end
 end))
 
 track(UserInputService.JumpRequest:Connect(function()
@@ -1505,9 +2302,29 @@ track(UserInputService.JumpRequest:Connect(function()
 end))
 
 track(UserInputService.InputBegan:Connect(function(i, gp)
-	if gp then return end
-	if i.KeyCode == CONFIG.TOGGLE_KEY then
-		gui.Enabled = not gui.Enabled
+	if pendingBind and i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode ~= Enum.KeyCode.Unknown then
+		local target = pendingBind
+		pendingBind = nil
+		if i.KeyCode == Enum.KeyCode.Escape then
+			keybinds[target] = nil
+			toast("cleared bind: " .. target)
+		else
+			keybinds[target] = i.KeyCode
+			toast(target .. " bound to " .. i.KeyCode.Name)
+		end
+		return
+	end
+	if gp or i.KeyCode == Enum.KeyCode.Unknown then return end
+	for name, kc in pairs(keybinds) do
+		if kc == i.KeyCode then
+			if name == "Toggle Panel" then
+				gui.Enabled = not gui.Enabled
+			elseif toggleControls[name] then
+				setToggleState(name, not toggleControls[name].feature.value)
+			elseif featureByName[name] and featureByName[name].kind == "button" then
+				pcall(featureByName[name].onChange)
+			end
+		end
 	end
 end))
 
