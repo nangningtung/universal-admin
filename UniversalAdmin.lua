@@ -41,6 +41,7 @@ local S = {
 	speed = 16, jump = 50, fov = 70, gravity = 196.2, maxhp = 100, clock = 14, flyspeed = 60,
 	bodyscale = 1, antivoid = false, ragdoll = false,
 	vdAutoParry = false, vdMoonwalk = false, vdSurvFarm = false, vdKillFarm = false, vdAutoHeal = false,
+	vdAutoGen = false, vdSkillCheck = false,
 }
 local conns = {}
 local flyBG
@@ -933,7 +934,7 @@ local function instantEscape()
 	toast("teleported to exit gate")
 end
 
-local vdStepT = { parry = 0, heal = 0, surv = 0, kill = 0 }
+local vdStepT = { parry = 0, heal = 0, surv = 0, kill = 0, gen = 0, skill = 0 }
 local function stepViolenceDistrict()
 	local c, h, hrp = char()
 	if not c or not h or not hrp then return end
@@ -1036,6 +1037,62 @@ local function stepViolenceDistrict()
 			firePrompt(bestGen)
 		elseif #cache.gates > 0 then
 			instantEscape()
+		end
+	end
+
+	if S.vdAutoGen and not S.vdSurvFarm and now - vdStepT.gen > 0.4 then
+		vdStepT.gen = now
+		local cache = vdScanObjects(false)
+		local bestGen, bestDist = nil, math.huge
+		for _, gen in ipairs(cache.gens) do
+			local gp = objPart(gen)
+			local pp = gen:FindFirstChildWhichIsA("ProximityPrompt", true)
+			local prog = gen:GetAttribute("Progress")
+			local done = (type(prog) == "number" and prog >= 100) or (pp and not pp.Enabled)
+			if gp and not done then
+				local d = (gp.Position - hrp.Position).Magnitude
+				if d < bestDist then bestGen, bestDist = gen, d end
+			end
+		end
+		if bestGen then
+			local gp = objPart(bestGen)
+			if bestDist > 6 then hrp.CFrame = gp.CFrame * CFrame.new(0, 2, 4) end
+			firePrompt(bestGen)
+		end
+	end
+
+	if S.vdSkillCheck and now - vdStepT.skill > 0.06 then
+		vdStepT.skill = now
+		local pg = LP:FindFirstChild("PlayerGui")
+		if pg then
+			for _, g in ipairs(pg:GetDescendants()) do
+				if g:IsA("GuiObject") and g.Visible and g.Name:lower():find("skill", 1, true) then
+					local needle, zone
+					for _, ch in ipairs(g:GetDescendants()) do
+						if ch:IsA("GuiObject") and ch.Visible then
+							local cn = ch.Name:lower()
+							if cn:find("needle", 1, true) or cn:find("cursor", 1, true) or cn:find("pointer", 1, true) then
+								needle = ch
+							elseif cn:find("zone", 1, true) or cn:find("target", 1, true) or cn:find("success", 1, true) or cn:find("good", 1, true) then
+								zone = ch
+							end
+						end
+					end
+					if needle and zone then
+						local nx = needle.AbsolutePosition.X + needle.AbsoluteSize.X * 0.5
+						local zx1 = zone.AbsolutePosition.X
+						local zx2 = zx1 + zone.AbsoluteSize.X
+						local rotHit = math.abs((needle.Rotation % 360) - (zone.Rotation % 360)) <= 18
+						if (nx >= zx1 and nx <= zx2) or rotHit then
+							if keypress then pcall(function() keypress(0x20); task.delay(0.04, function() keyrelease(0x20) end) end) end
+							pcall(function() game:GetService("VirtualUser"):ClickButton1(Vector2.new()) end)
+							fireRemoteByName("skillcheck")
+							vdStepT.skill = now + 0.35
+							break
+						end
+					end
+				end
+			end
 		end
 	end
 
@@ -1611,6 +1668,8 @@ local BINDABLE = {
 	"Toggle Panel",
 	"Auto Parry",
 	"Auto Moonwalk",
+	"Auto Repair Generator",
+	"Auto Skill Check",
 	"Survivor Auto Farm",
 	"Killer Auto Farm",
 	"Instant Escape",
@@ -1714,6 +1773,8 @@ add("Violence District", "Auto Moonwalk", "toggle", false, function(v)
 		if h then h.AutoRotate = true end
 	end
 end)
+add("Violence District", "Auto Repair Generator", "toggle", false, function(v) S.vdAutoGen = v end)
+add("Violence District", "Auto Skill Check", "toggle", false, function(v) S.vdSkillCheck = v end)
 add("Violence District", "Survivor Auto Farm", "toggle", false, function(v) S.vdSurvFarm = v end)
 add("Violence District", "Killer Auto Farm", "toggle", false, function(v) S.vdKillFarm = v end)
 add("Violence District", "Instant Escape", "button", nil, instantEscape)
@@ -2289,7 +2350,7 @@ track(RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 	if anyEspEnabled() then stepEsp() end
-	if S.vdAutoParry or S.vdMoonwalk or S.vdSurvFarm or S.vdKillFarm or S.vdAutoHeal then
+	if S.vdAutoParry or S.vdMoonwalk or S.vdSurvFarm or S.vdKillFarm or S.vdAutoHeal or S.vdAutoGen or S.vdSkillCheck then
 		stepViolenceDistrict()
 	end
 end))
