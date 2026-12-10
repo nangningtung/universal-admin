@@ -1,6 +1,7 @@
 --!nocheck
 -- UniversalAdmin
--- Client-side full admin for every map. Owner-only, auto-detected executor.
+-- Client panel. Full local admin on any map, plus server commands when
+-- UniversalAdminServer is installed in the place.
 -- Load: loadstring(game:HttpGet("https://raw.githubusercontent.com/nangningtung/universal-admin/main/UniversalAdmin.lua"))()
 
 local Players = game:GetService("Players")
@@ -8,6 +9,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local LP = Players.LocalPlayer
@@ -19,22 +21,22 @@ end
 
 -- CONFIG
 local CONFIG = {
-	AUTO_OWNER = true,              -- executor id becomes owner
-	OWNER_IDS = {},                 -- add extra user ids here
-	OWNER_NAMES = {},               -- add extra usernames here
+	AUTO_OWNER = true,              -- executor user id becomes owner
+	OWNER_IDS = {},                 -- extra user ids
+	OWNER_NAMES = {},               -- extra usernames
 	TOGGLE_KEY = Enum.KeyCode.RightShift,
+	SERVER_TIMEOUT = 6,             -- seconds to wait for server reply
 }
 
 local S = {
 	god = false, fly = false, noclip = false, invis = false, fullbright = false,
-	esp = false, xray = false, spin = false, infjump = false,
+	esp = false, xray = false, infjump = false,
 	speed = 16, jump = 50, fov = 70, gravity = 196.2,
 }
 local conns = {}
-local drawings = {}
 local flyBG
+local remote = nil
 
--- ACCESS
 local function isOwner()
 	if table.find(CONFIG.OWNER_IDS, LP.UserId) then return true end
 	if table.find(CONFIG.OWNER_NAMES, LP.Name) then return true end
@@ -54,43 +56,16 @@ local function char()
 	return c, c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
 end
 
--- TOAST
-local gui = Instance.new("ScreenGui")
-gui.Name = "UniversalAdmin"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.IgnoreGuiInset = true
-pcall(function() gui.Parent = game:GetService("CoreGui") end)
-if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
-
-local toastLbl = Instance.new("TextLabel")
-toastLbl.Size = UDim2.new(0, 380, 0, 34)
-toastLbl.Position = UDim2.new(0.5, -190, 0, 12)
-toastLbl.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
-toastLbl.BackgroundTransparency = 0.15
-toastLbl.TextColor3 = Color3.fromRGB(120, 230, 160)
-toastLbl.Font = Enum.Font.GothamMedium
-toastLbl.TextSize = 14
-toastLbl.Visible = false
-toastLbl.Text = ""
-Instance.new("UICorner", toastLbl).CornerRadius = UDim.new(0, 6)
-toastLbl.Parent = gui
-
-local function toast(msg, bad)
-	toastLbl.Text = tostring(msg)
-	toastLbl.TextColor3 = bad and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(120, 230, 160)
-	toastLbl.Visible = true
-	task.delay(2.2, function()
-		if toastLbl.Text == tostring(msg) then toastLbl.Visible = false end
-	end)
+local function charPart(d)
+	local m = d:FindFirstAncestorOfClass("Model")
+	return m and Players:GetPlayerFromCharacter(m) ~= nil
 end
 
--- UI HELPERS
+-- UI PRIMITIVES
 local function corner(inst, r)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, r or 6)
 	c.Parent = inst
-	return c
 end
 
 local function stroke(inst, col)
@@ -101,9 +76,44 @@ local function stroke(inst, col)
 	return s
 end
 
--- ROOT
+local gui = Instance.new("ScreenGui")
+gui.Name = "UniversalAdmin"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.IgnoreGuiInset = true
+pcall(function() gui.Parent = game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+
+local mgui = Instance.new("ScreenGui")
+mgui.Name = "UniversalAdminMobile"
+mgui.ResetOnSpawn = false
+pcall(function() mgui.Parent = game:GetService("CoreGui") end)
+if not mgui.Parent then mgui.Parent = LP:WaitForChild("PlayerGui") end
+
+local toastLbl = Instance.new("TextLabel")
+toastLbl.Size = UDim2.new(0, 380, 0, 34)
+toastLbl.Position = UDim2.new(0.5, -190, 0, 12)
+toastLbl.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+toastLbl.BackgroundTransparency = 0.1
+toastLbl.TextColor3 = Color3.fromRGB(120, 230, 160)
+toastLbl.Font = Enum.Font.GothamMedium
+toastLbl.TextSize = 14
+toastLbl.Visible = false
+toastLbl.Parent = gui
+corner(toastLbl, 6)
+
+local function toast(msg, bad)
+	toastLbl.Text = tostring(msg)
+	toastLbl.TextColor3 = bad and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(120, 230, 160)
+	toastLbl.Visible = true
+	task.delay(2.4, function()
+		if toastLbl.Text == tostring(msg) then toastLbl.Visible = false end
+	end)
+end
+
+-- SHELL
 local root = Instance.new("Frame")
-root.Size = UDim2.new(0, 420, 0, 520)
+root.Size = UDim2.new(0, 560, 0, 470)
 root.Position = UDim2.new(0, 40, 0, 60)
 root.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 root.BorderSizePixel = 0
@@ -115,13 +125,13 @@ corner(root, 10)
 stroke(root)
 
 local title = Instance.new("Frame")
-title.Size = UDim2.new(1, 0, 0, 42)
+title.Size = UDim2.new(1, 0, 0, 46)
 title.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
 title.BorderSizePixel = 0
 title.Parent = root
 
 local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1, -100, 1, 0)
+titleLbl.Size = UDim2.new(1, -140, 1, 0)
 titleLbl.Position = UDim2.new(0, 14, 0, 0)
 titleLbl.BackgroundTransparency = 1
 titleLbl.Font = Enum.Font.GothamBold
@@ -132,19 +142,30 @@ titleLbl.Text = "UniversalAdmin"
 titleLbl.Parent = title
 
 local subLbl = Instance.new("TextLabel")
-subLbl.Size = UDim2.new(1, -100, 0, 14)
-subLbl.Position = UDim2.new(0, 14, 0, 24)
+subLbl.Size = UDim2.new(1, -140, 0, 14)
+subLbl.Position = UDim2.new(0, 14, 0, 26)
 subLbl.BackgroundTransparency = 1
 subLbl.Font = Enum.Font.Gotham
 subLbl.TextSize = 11
 subLbl.TextXAlignment = Enum.TextXAlignment.Left
 subLbl.TextColor3 = Color3.fromRGB(120, 120, 140)
-subLbl.Text = "owner: " .. LP.Name .. " | " .. LP.UserId
+subLbl.Text = LP.Name .. " | " .. LP.UserId
 subLbl.Parent = title
+
+local modeLbl = Instance.new("TextLabel")
+modeLbl.Size = UDim2.new(0, 90, 0, 20)
+modeLbl.Position = UDim2.new(1, -128, 0, 13)
+modeLbl.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+modeLbl.Font = Enum.Font.GothamBold
+modeLbl.TextSize = 10
+modeLbl.Text = "LOCAL"
+modeLbl.TextColor3 = Color3.fromRGB(150, 150, 165)
+modeLbl.Parent = title
+corner(modeLbl, 4)
 
 local closeBtn = Instance.new("TextButton")
 closeBtn.Size = UDim2.new(0, 30, 0, 30)
-closeBtn.Position = UDim2.new(1, -38, 0, 6)
+closeBtn.Position = UDim2.new(1, -38, 0, 8)
 closeBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
 closeBtn.Text = "x"
 closeBtn.Font = Enum.Font.GothamBold
@@ -154,41 +175,95 @@ closeBtn.Parent = title
 corner(closeBtn, 6)
 closeBtn.MouseButton1Click:Connect(function() gui.Enabled = not gui.Enabled end)
 
--- SEARCH
 local searchBox = Instance.new("TextBox")
-searchBox.Size = UDim2.new(1, -28, 0, 32)
-searchBox.Position = UDim2.new(0, 14, 0, 52)
+searchBox.Size = UDim2.new(1, -152, 0, 30)
+searchBox.Position = UDim2.new(0, 138, 0, 56)
 searchBox.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
 searchBox.TextColor3 = Color3.fromRGB(230, 230, 240)
-searchBox.PlaceholderText = "Search commands..."
+searchBox.PlaceholderText = "Search in this category..."
 searchBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 118)
 searchBox.Font = Enum.Font.Gotham
-searchBox.TextSize = 13
+searchBox.TextSize = 12
 searchBox.TextXAlignment = Enum.TextXAlignment.Left
 searchBox.ClearTextOnFocus = false
 searchBox.Parent = root
 corner(searchBox, 6)
-searchBox:GetPropertyChangedSignal("Text"):Connect(function() end)
+local sPad = Instance.new("UIPadding", searchBox)
+sPad.PaddingLeft = UDim.new(0, 10)
 
-local list = Instance.new("ScrollingFrame")
-list.Size = UDim2.new(1, -28, 1, -108)
-list.Position = UDim2.new(0, 14, 0, 92)
-list.BackgroundTransparency = 1
-list.BorderSizePixel = 0
-list.ScrollBarThickness = 5
-list.ScrollBarImageColor3 = Color3.fromRGB(60, 60, 72)
-list.CanvasSize = UDim2.new(0, 0, 0, 0)
-list.Parent = root
+-- CATEGORY RAIL
+local rail = Instance.new("Frame")
+rail.Size = UDim2.new(0, 124, 1, -98)
+rail.Position = UDim2.new(0, 12, 0, 96)
+rail.BackgroundColor3 = Color3.fromRGB(19, 19, 24)
+rail.BorderSizePixel = 0
+rail.Parent = root
+corner(rail, 8)
 
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0, 6)
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Parent = list
+local railList = Instance.new("UIListLayout")
+railList.Padding = UDim.new(0, 4)
+railList.Parent = rail
+local railPad = Instance.new("UIPadding", rail)
+railPad.PaddingTop = UDim.new(0, 6)
+railPad.PaddingLeft = UDim.new(0, 6)
+railPad.PaddingRight = UDim.new(0, 6)
 
--- FEATURE ENGINE
+-- CONTENT AREA
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, -152, 1, -98)
+content.Position = UDim2.new(0, 140, 0, 96)
+content.BackgroundTransparency = 1
+content.Parent = root
+
+local CATEGORIES = { "Character", "Movement", "World", "Players", "Server", "Extras" }
+local tabs, pages = {}, {}
+
+local function show(cat)
+	for c, frame in pairs(pages) do frame.Visible = c == cat end
+	for c, btn in pairs(tabs) do
+		btn.BackgroundColor3 = c == cat and Color3.fromRGB(34, 48, 40) or Color3.fromRGB(24, 24, 30)
+		btn.TextColor3 = c == cat and Color3.fromRGB(140, 240, 175) or Color3.fromRGB(190, 190, 205)
+	end
+	searchBox.Text = ""
+end
+
+for _, cat in ipairs(CATEGORIES) do
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, 0, 0, 30)
+	b.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+	b.Text = cat
+	b.Font = Enum.Font.GothamMedium
+	b.TextSize = 12
+	b.TextColor3 = Color3.fromRGB(190, 190, 205)
+	b.TextXAlignment = Enum.TextXAlignment.Left
+	b.Parent = rail
+	corner(b, 5)
+	local p = Instance.new("UIPadding", b)
+	p.PaddingLeft = UDim.new(0, 8)
+	local page = Instance.new("ScrollingFrame")
+	page.Size = UDim2.new(1, 0, 1, 0)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 4
+	page.ScrollBarImageColor3 = Color3.fromRGB(60, 60, 72)
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.Visible = false
+	page.Parent = content
+	local lay = Instance.new("UIListLayout")
+	lay.Padding = UDim.new(0, 6)
+	lay.Parent = page
+	lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		page.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 8)
+	end)
+	btn.MouseButton1Click:Connect(function() show(cat) end)
+	tabs[cat] = b
+	pages[cat] = page
+end
+
+-- FEATURES
 local features = {}
-local function addFeature(name, kind, default, onChange, order)
-	table.insert(features, { name = name, kind = kind, value = default, onChange = onChange, order = order or #features })
+local function add(cat, name, kind, default, cb)
+	table.insert(features, { cat = cat, name = name, kind = kind, value = default, onChange = cb })
 end
 
 local function applySpeed()
@@ -205,57 +280,13 @@ local function applyFov()
 	if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView = S.fov end
 end
 
-local function applyGravity()
-	pcall(function() Workspace.Gravity = S.gravity end)
-end
-
-local function heal()
-	local _, h = char()
-	if h then h.Health = h.MaxHealth end
-end
-
-local function resetChar()
-	local c = LP.Character
-	if c then c:BreakJoints() end
-end
-
-local function rejoin()
-	pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LP) end)
-end
-
-local function serverHop()
-	local ok, res = pcall(function()
-		return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
-	end)
-	if not ok then return toast("server hop failed", true) end
-	local data = game:GetService("HttpService"):JSONDecode(res)
-	for _, s in ipairs(data.data or {}) do
-		if s.id ~= game.JobId and s.playing < s.maxPlayers then
-			pcall(function() game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, s.id, LP) end)
-			return toast("hopping")
-		end
-	end
-	toast("no free server", true)
-end
-
-local function copyPosition()
-	local _, _, hrp = char()
-	if not hrp then return end
-	if setclipboard then
-		setclipboard(tostring(hrp.Position))
-		toast("position copied")
-	end
-end
-
 local function setInvis(on)
 	local c = LP.Character
 	if not c then return end
 	for _, p in ipairs(c:GetDescendants()) do
 		if p:IsA("BasePart") then
 			p.LocalTransparencyModifier = on and 1 or 0
-			if p.Name ~= "HumanoidRootPart" then
-				p.Transparency = on and 1 or 0
-			end
+			if p.Name ~= "HumanoidRootPart" then p.Transparency = on and 1 or 0 end
 		elseif p:IsA("Decal") then
 			p.Transparency = on and 1 or 0
 		end
@@ -271,17 +302,11 @@ local function setFullbright(on)
 		Lighting.Ambient = Color3.fromRGB(150, 150, 150)
 		Lighting.OutdoorAmbient = Color3.fromRGB(150, 150, 150)
 	else
-		Lighting.Brightness = 2
 		Lighting.GlobalShadows = true
 		Lighting.FogEnd = 100000
 		Lighting.Ambient = Color3.fromRGB(70, 70, 70)
 		Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
 	end
-end
-
-local function charPart(d)
-	local m = d:FindFirstAncestorOfClass("Model")
-	return m and Players:GetPlayerFromCharacter(m) ~= nil
 end
 
 local function setXray(on)
@@ -293,20 +318,12 @@ local function setXray(on)
 end
 
 local espObjs = {}
-local function removeEsp()
+local function dropEsp()
 	for _, t in pairs(espObjs) do
 		pcall(function() t.box:Remove() end)
 		pcall(function() t.label:Remove() end)
 	end
 	espObjs = {}
-end
-
-local function setEsp(on)
-	removeEsp()
-	if on and not Drawing then
-		toast("executor has no Drawing API", true)
-		return
-	end
 end
 
 local function stepEsp()
@@ -318,7 +335,6 @@ local function stepEsp()
 				t = { box = Drawing.new("Square"), label = Drawing.new("Text") }
 				t.box.Thickness = 1
 				t.box.Color = Color3.fromRGB(120, 230, 160)
-				t.box.Filled = false
 				t.label.Size = 14
 				t.label.Center = true
 				t.label.Outline = true
@@ -346,8 +362,46 @@ local function stepEsp()
 	end
 end
 
--- FEATURE DEFAULTS (armed through applyAll)
-addFeature("God Mode", "toggle", false, function(v)
+local function heal()
+	local _, h = char()
+	if h then h.Health = h.MaxHealth end
+end
+
+local function respawnSelf()
+	local c = LP.Character
+	if c then c:BreakJoints() end
+end
+
+local function serverHop()
+	local ok, res = pcall(function()
+		return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
+	end)
+	if not ok then return toast("server hop failed", true) end
+	local data = game:GetService("HttpService"):JSONDecode(res)
+	for _, s in ipairs(data.data or {}) do
+		if s.id ~= game.JobId and s.playing < s.maxPlayers then
+			pcall(function() game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, s.id, LP) end)
+			return toast("hopping")
+		end
+	end
+	toast("no free server", true)
+end
+
+local function rejoin()
+	pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LP) end)
+end
+
+local function copyPosition()
+	local _, _, hrp = char()
+	if not hrp then return end
+	if setclipboard then
+		setclipboard(tostring(hrp.Position))
+		toast("position copied")
+	end
+end
+
+-- FEATURE REGISTRATION
+add("Character", "God Mode", "toggle", false, function(v)
 	S.god = v
 	local _, h = char()
 	if h then
@@ -360,19 +414,19 @@ addFeature("God Mode", "toggle", false, function(v)
 			h.Health = h.MaxHealth
 		end
 	end
-	toast("god " .. (v and "on" or "off"))
 end)
-addFeature("Heal", "button", nil, heal)
-addFeature("Respawn", "button", nil, resetChar)
-addFeature("Walk Speed", "slide", 16, function(v) S.speed = v; applySpeed() end)
-addFeature("Jump Power", "slide", 50, function(v) S.jump = v; applyJump() end)
-addFeature("Infinite Jump", "toggle", false, function(v) S.infjump = v end)
-addFeature("Fly", "toggle", false, function(v)
+add("Character", "Heal", "button", nil, heal)
+add("Character", "Respawn", "button", nil, respawnSelf)
+add("Character", "Invisible", "toggle", false, function(v) S.invis = v; setInvis(v) end)
+
+add("Movement", "Walk Speed", "slide", 16, function(v) S.speed = v; applySpeed() end)
+add("Movement", "Jump Power", "slide", 50, function(v) S.jump = v; applyJump() end)
+add("Movement", "Infinite Jump", "toggle", false, function(v) S.infjump = v end)
+add("Movement", "Fly", "toggle", false, function(v)
 	local _, _, hrp = char()
 	if not hrp then
-		S.fly = false
-		if rows then end
 		toast("no character", true)
+		S.fly = false
 		return
 	end
 	S.fly = v
@@ -384,12 +438,12 @@ addFeature("Fly", "toggle", false, function(v)
 		flyBG.D = 300
 		flyBG.CFrame = hrp.CFrame
 		flyBG.Parent = hrp
-	else
-		if flyBG then flyBG:Destroy(); flyBG = nil end
+	elseif flyBG then
+		flyBG:Destroy()
+		flyBG = nil
 	end
-	toast("fly " .. (v and "on" or "off"))
 end)
-addFeature("Noclip", "toggle", false, function(v)
+add("Movement", "Noclip", "toggle", false, function(v)
 	S.noclip = v
 	if v then
 		track(RunService.Stepped:Connect(function()
@@ -407,194 +461,142 @@ addFeature("Noclip", "toggle", false, function(v)
 			end
 		end
 	end
-	toast("noclip " .. (v and "on" or "off"))
 end)
-addFeature("Invisible", "toggle", false, function(v) S.invis = v; setInvis(v); toast("invis " .. (v and "on" or "off")) end)
-addFeature("Fullbright", "toggle", false, function(v) S.fullbright = v; setFullbright(v) end)
-addFeature("X-Ray", "toggle", false, function(v) S.xray = v; setXray(v) end)
-addFeature("Player ESP", "toggle", false, function(v) S.esp = v; setEsp(v) end)
-addFeature("Camera FOV", "slide", 70, function(v) S.fov = v; applyFov() end)
-addFeature("Gravity", "slide", 196.2, function(v) S.gravity = v; applyGravity() end)
-addFeature("Teleport To", "select", nil, function(target)
+
+add("World", "Fullbright", "toggle", false, function(v) S.fullbright = v; setFullbright(v) end)
+add("World", "X-Ray", "toggle", false, function(v) S.xray = v; setXray(v) end)
+add("World", "Gravity", "slide", 196.2, function(v)
+	S.gravity = v
+	pcall(function() Workspace.Gravity = v end)
+end)
+add("World", "Camera FOV", "slide", 70, function(v) S.fov = v; applyFov() end)
+
+add("Players", "Player ESP", "toggle", false, function(v)
+	S.esp = v
+	dropEsp()
+	if v and not Drawing then toast("executor has no Drawing API", true) end
+end)
+add("Players", "Teleport To", "select", nil, function(target)
+	local _, _, hrp = char()
+	if not hrp then return end
 	if typeof(target) == "Instance" and target:IsA("BasePart") then
-		local _, _, hrp = char()
-		if hrp then hrp.CFrame = target.CFrame + Vector3.new(0, 3, 0) end
+		hrp.CFrame = target.CFrame + Vector3.new(0, 3, 0)
 	elseif typeof(target) == "Player" and target.Character then
-		local hrp = target.Character:FindFirstChild("HumanoidRootPart")
-		local _, _, mine = char()
-		if hrp and mine then mine.CFrame = hrp.CFrame end
-	elseif typeof(target) == "Vector3" then
-		local _, _, hrp = char()
-		if hrp then hrp.CFrame = CFrame.new(target + Vector3.new(0, 3, 0)) end
+		local other = target.Character:FindFirstChild("HumanoidRootPart")
+		if other then hrp.CFrame = other.CFrame end
 	end
 	toast("teleported")
 end)
-addFeature("Refresh Teleport List", "button", nil, function()
-	toast("list refreshed")
+
+add("Extras", "Copy Position", "button", nil, copyPosition)
+add("Extras", "Server Hop", "button", nil, serverHop)
+add("Extras", "Rejoin", "button", nil, rejoin)
+add("Extras", "Reload Admin", "button", nil, function()
+	_G.__UA_core.unload()
+	loadstring(game:HttpGet("https://raw.githubusercontent.com/nangningtung/universal-admin/main/UniversalAdmin.lua"))()
 end)
-addFeature("Copy Position", "button", nil, copyPosition)
-addFeature("Server Hop", "button", nil, serverHop)
-addFeature("Rejoin", "button", nil, rejoin)
-addFeature("Unload Admin", "button", nil, function() _G.__UA_core.unload() end)
+add("Extras", "Unload Admin", "button", nil, function() _G.__UA_core.unload() end)
 
--- LEFT PANEL WIDGET BUILD
-local rows = {}
-local selectPanels = {}
+-- ROW BUILDERS
+local rowByFeature = {}
 
-local function makeRow(f)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -8, 0, f.kind == "slide" and 46 or 34)
+local function attach(page, row)
+	row.Parent = page
+end
+
+local function buildButton(page, name, cb)
+	local row = Instance.new("TextButton")
+	row.Size = UDim2.new(1, -8, 0, 32)
 	row.BackgroundColor3 = Color3.fromRGB(23, 23, 29)
-	row.BorderSizePixel = 0
-	row.Parent = list
+	row.Text = name
+	row.Font = Enum.Font.GothamMedium
+	row.TextSize = 13
+	row.TextColor3 = Color3.fromRGB(220, 220, 235)
+	row.TextXAlignment = Enum.TextXAlignment.Left
+	row.AutoButtonColor = true
+	attach(page, row)
 	corner(row, 6)
-	row.LayoutOrder = f.order
-	rows[f] = row
+	local p = Instance.new("UIPadding", row)
+	p.PaddingLeft = UDim.new(0, 10)
+	row.MouseButton1Click:Connect(function()
+		local ok, err = pcall(cb)
+		if not ok then toast(tostring(err), true) end
+	end)
+	return row
+end
 
-	if f.kind == "button" then
-		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.new(1, 0, 1, 0)
-		btn.BackgroundTransparency = 1
-		btn.Text = f.name
-		btn.Font = Enum.Font.GothamMedium
-		btn.TextSize = 13
-		btn.TextColor3 = Color3.fromRGB(220, 220, 235)
-		btn.Parent = row
-		btn.MouseButton1Click:Connect(function()
-			local ok, err = pcall(f.onChange)
-			if not ok then toast(tostring(err), true) end
-		end)
-		return row
-	end
+local function buildToggle(page, f)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 32)
+	row.BackgroundColor3 = Color3.fromRGB(23, 23, 29)
+	attach(page, row)
+	corner(row, 6)
 
-	if f.kind == "select" then
-		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.new(1, 0, 0, 34)
-		btn.BackgroundTransparency = 1
-		btn.Text = f.name .. "  (open)"
-		btn.Font = Enum.Font.GothamMedium
-		btn.TextSize = 13
-		btn.TextXAlignment = Enum.TextXAlignment.Left
-		btn.TextColor3 = Color3.fromRGB(220, 220, 235)
-		btn.Parent = row
-		corner(btn, 6)
-		local pad = Instance.new("UIPadding", btn)
-		pad.PaddingLeft = UDim.new(0, 10)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 1, 0)
+	btn.BackgroundTransparency = 1
+	btn.Text = ""
+	btn.Parent = row
 
-		local panel = Instance.new("ScrollingFrame")
-		panel.Size = UDim2.new(1, -28, 0, 150)
-		panel.Position = UDim2.new(0, 14, 0, 92)
-		panel.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
-		panel.BorderSizePixel = 0
-		panel.Visible = false
-		panel.ZIndex = 5
-		panel.ScrollBarThickness = 4
-		panel.Parent = root
-		corner(panel, 6)
-		stroke(panel)
-		selectPanels[panel] = true
-
-		local pl = Instance.new("UIListLayout", panel)
-		pl.Padding = UDim.new(0, 4)
-
-		local function fill()
-			for _, c in ipairs(panel:GetChildren()) do
-				if c ~= pl then c:Destroy() end
-			end
-			local function entry(text, value)
-				local b = Instance.new("TextButton")
-				b.Size = UDim2.new(1, -8, 0, 26)
-				b.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
-				b.Text = text
-				b.Font = Enum.Font.Gotham
-				b.TextSize = 12
-				b.TextColor3 = Color3.fromRGB(210, 210, 225)
-				b.TextXAlignment = Enum.TextXAlignment.Left
-				b.ZIndex = 6
-				b.Parent = panel
-				corner(b, 4)
-				local p = Instance.new("UIPadding", b)
-				p.PaddingLeft = UDim.new(0, 8)
-				b.MouseButton1Click:Connect(function()
-					f.onChange(value)
-					panel.Visible = false
-				end)
-			end
-			for _, plr in ipairs(Players:GetPlayers()) do
-				if plr ~= LP then entry(plr.Name .. " (player)", plr) end
-			end
-			local n = 0
-			for _, d in ipairs(Workspace:GetDescendants()) do
-				if n >= 200 then break end
-				if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and not charPart(d) then
-					entry(d.Name, d)
-					n = n + 1
-				end
-			end
-		end
-
-		btn.MouseButton1Click:Connect(function()
-			for p in pairs(selectPanels) do p.Visible = false end
-			fill()
-			panel.Visible = true
-		end)
-		return row
-	end
-
-	-- toggle
-	if f.kind == "toggle" then
-		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.new(1, 0, 1, 0)
-		btn.BackgroundTransparency = 1
-		btn.Text = ""
-		btn.Parent = row
-
-		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(1, -60, 1, 0)
-		lbl.Position = UDim2.new(0, 10, 0, 0)
-		lbl.BackgroundTransparency = 1
-		lbl.Text = f.name
-		lbl.Font = Enum.Font.GothamMedium
-		lbl.TextSize = 13
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.TextColor3 = Color3.fromRGB(220, 220, 235)
-		lbl.Parent = row
-
-		local pill = Instance.new("Frame")
-		pill.Size = UDim2.new(0, 34, 0, 18)
-		pill.Position = UDim2.new(1, -44, 0.5, -9)
-		pill.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
-		pill.Parent = row
-		corner(pill, 9)
-		local dot = Instance.new("Frame")
-		dot.Size = UDim2.new(0, 12, 0, 12)
-		dot.Position = UDim2.new(0, 3, 0.5, -6)
-		dot.BackgroundColor3 = Color3.fromRGB(180, 180, 195)
-		dot.Parent = pill
-		corner(dot, 6)
-
-		local function paint()
-			TweenService:Create(pill, TweenInfo.new(0.15), {
-				BackgroundColor3 = f.value and Color3.fromRGB(60, 160, 100) or Color3.fromRGB(50, 50, 60),
-			}):Play()
-			TweenService:Create(dot, TweenInfo.new(0.15), {
-				Position = f.value and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6),
-			}):Play()
-		end
-
-		btn.MouseButton1Click:Connect(function()
-			f.value = not f.value
-			paint()
-			local ok, err = pcall(f.onChange, f.value)
-			if not ok then toast(tostring(err), true) end
-		end)
-		f.paint = paint
-		return row
-	end
-
-	-- slider
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -20, 0, 20)
+	lbl.Size = UDim2.new(1, -60, 1, 0)
+	lbl.Position = UDim2.new(0, 10, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = f.name
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 13
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextColor3 = Color3.fromRGB(220, 220, 235)
+	lbl.Parent = row
+
+	local pill = Instance.new("Frame")
+	pill.Size = UDim2.new(0, 34, 0, 18)
+	pill.Position = UDim2.new(1, -44, 0.5, -9)
+	pill.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+	pill.Parent = row
+	corner(pill, 9)
+	local dot = Instance.new("Frame")
+	dot.Size = UDim2.new(0, 12, 0, 12)
+	dot.Position = UDim2.new(0, 3, 0.5, -6)
+	dot.BackgroundColor3 = Color3.fromRGB(180, 180, 195)
+	dot.Parent = pill
+	corner(dot, 6)
+
+	local function paint()
+		TweenService:Create(pill, TweenInfo.new(0.15), {
+			BackgroundColor3 = f.value and Color3.fromRGB(60, 160, 100) or Color3.fromRGB(50, 50, 60),
+		}):Play()
+		TweenService:Create(dot, TweenInfo.new(0.15), {
+			Position = f.value and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6),
+		}):Play()
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		f.value = not f.value
+		paint()
+		local ok, err = pcall(f.onChange, f.value)
+		if not ok then toast(tostring(err), true) end
+	end)
+	return row
+end
+
+local SLIDE_RANGE = {
+	["Walk Speed"] = { 1, 300 },
+	["Jump Power"] = { 1, 500 },
+	["Camera FOV"] = { 30, 120 },
+	["Gravity"] = { 0, 300 },
+}
+
+local function buildSlider(page, f)
+	local lo, hi = unpack(SLIDE_RANGE[f.name] or { 0, 100 })
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 44)
+	row.BackgroundColor3 = Color3.fromRGB(23, 23, 29)
+	attach(page, row)
+	corner(row, 6)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -20, 0, 18)
 	lbl.Position = UDim2.new(0, 10, 0, 4)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = f.name .. ": " .. tostring(f.value)
@@ -604,27 +606,24 @@ local function makeRow(f)
 	lbl.TextColor3 = Color3.fromRGB(220, 220, 235)
 	lbl.Parent = row
 
-	local trackBar = Instance.new("Frame")
-	trackBar.Size = UDim2.new(1, -20, 0, 6)
-	trackBar.Position = UDim2.new(0, 10, 0, 30)
-	trackBar.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
-	trackBar.Parent = row
-	corner(trackBar, 3)
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.new(1, -20, 0, 6)
+	bar.Position = UDim2.new(0, 10, 0, 28)
+	bar.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+	bar.Parent = row
+	corner(bar, 3)
 
 	local fill = Instance.new("Frame")
-	fill.Size = UDim2.new(0.5, 0, 1, 0)
 	fill.BackgroundColor3 = Color3.fromRGB(100, 200, 140)
-	fill.Parent = trackBar
+	fill.Parent = bar
 	corner(fill, 3)
 
 	local dragging = false
-	local min = f.name == "Walk Speed" and 1 or (f.name == "Jump Power" and 1 or (f.name == "Camera FOV" and 30 or 0))
-	local max = f.name == "Walk Speed" and 300 or (f.name == "Jump Power" and 400 or (f.name == "Camera FOV" and 120 or 400))
-	fill.Size = UDim2.new(math.clamp((f.value - min) / (max - min), 0, 1), 0, 1, 0)
+	fill.Size = UDim2.new(math.clamp((f.value - lo) / (hi - lo), 0, 1), 0, 1, 0)
 
-	local function upd(x)
-		local rel = math.clamp((x - trackBar.AbsolutePosition.X) / trackBar.AbsoluteSize.X, 0, 1)
-		local v = math.floor(min + (max - min) * rel)
+	local function setFrom(x)
+		local rel = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		local v = math.floor(lo + (hi - lo) * rel)
 		if f.name == "Gravity" then v = math.floor(v / 5) * 5 end
 		f.value = v
 		fill.Size = UDim2.new(rel, 0, 1, 0)
@@ -632,15 +631,15 @@ local function makeRow(f)
 		pcall(f.onChange, v)
 	end
 
-	trackBar.InputBegan:Connect(function(i)
+	bar.InputBegan:Connect(function(i)
 		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
-			upd(i.Position.X)
+			setFrom(i.Position.X)
 		end
 	end)
 	track(UserInputService.InputChanged:Connect(function(i)
 		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-			upd(i.Position.X)
+			setFrom(i.Position.X)
 		end
 	end))
 	track(UserInputService.InputEnded:Connect(function(i)
@@ -651,22 +650,408 @@ local function makeRow(f)
 	return row
 end
 
-for _, f in ipairs(features) do makeRow(f) end
-layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	list.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 10)
-end)
+-- TELEPORT PICKER
+local pickers = {}
+local function buildSelect(page, f)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 32)
+	row.BackgroundColor3 = Color3.fromRGB(23, 23, 29)
+	attach(page, row)
+	corner(row, 6)
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 1, 0)
+	btn.BackgroundTransparency = 1
+	btn.Text = f.name .. "  >"
+	btn.Font = Enum.Font.GothamMedium
+	btn.TextSize = 13
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.TextColor3 = Color3.fromRGB(220, 220, 235)
+	btn.Parent = row
+	local p = Instance.new("UIPadding", btn)
+	p.PaddingLeft = UDim.new(0, 10)
+
+	local panel = Instance.new("Frame")
+	panel.Size = UDim2.new(1, -8, 0, 190)
+	panel.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
+	panel.BorderSizePixel = 0
+	panel.Visible = false
+	panel.ZIndex = 8
+	panel.Parent = page
+	corner(panel, 6)
+	stroke(panel)
+	pickers[panel] = true
+
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Size = UDim2.new(1, 0, 1, 0)
+	scroll.BackgroundTransparency = 1
+	scroll.ScrollBarThickness = 4
+	scroll.Parent = panel
+	local lay = Instance.new("UIListLayout", scroll)
+	lay.Padding = UDim.new(0, 3)
+	local pad = Instance.new("UIPadding", scroll)
+	pad.PaddingLeft = UDim.new(0, 5)
+	pad.PaddingTop = UDim.new(0, 5)
+	lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		scroll.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 8)
+	end)
+
+	local function entry(text, value)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(1, -8, 0, 24)
+		b.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+		b.Text = text
+		b.Font = Enum.Font.Gotham
+		b.TextSize = 12
+		b.TextXAlignment = Enum.TextXAlignment.Left
+		b.TextColor3 = Color3.fromRGB(210, 210, 225)
+		b.ZIndex = 9
+		b.Parent = scroll
+		corner(b, 4)
+		local bp = Instance.new("UIPadding", b)
+		bp.PaddingLeft = UDim.new(0, 8)
+		b.MouseButton1Click:Connect(function()
+			local ok, err = pcall(f.onChange, value)
+			if not ok then toast(tostring(err), true) end
+			panel.Visible = false
+		end)
+	end
+
+	local function fill()
+		for _, c in ipairs(scroll:GetChildren()) do
+			if c ~= lay and c ~= pad then c:Destroy() end
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LP then entry(plr.Name .. " (player)", plr) end
+		end
+		local n = 0
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			if n >= 150 then break end
+			if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and not charPart(d) then
+				entry(d.Name, d)
+				n += 1
+			end
+		end
+		if n == 0 then
+			local l = Instance.new("TextLabel")
+			l.Size = UDim2.new(1, -8, 0, 24)
+			l.BackgroundTransparency = 1
+			l.Text = "no parts found"
+			l.TextColor3 = Color3.fromRGB(110, 110, 128)
+			l.Font = Enum.Font.Gotham
+			l.TextSize = 12
+			l.ZIndex = 9
+			l.Parent = scroll
+		end
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		for pg in pairs(pickers) do pg.Visible = false end
+		fill()
+		panel.Visible = true
+	end)
+	return row
+end
+
+for _, f in ipairs(features) do
+	local page = pages[f.cat]
+	local row
+	if f.kind == "toggle" then row = buildToggle(page, f)
+	elseif f.kind == "slide" then row = buildSlider(page, f)
+	elseif f.kind == "select" then row = buildSelect(page, f)
+	else row = buildButton(page, f.name, f.onChange) end
+	rowByFeature[f] = row
+end
 
 searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 	local q = searchBox.Text:lower()
-	for f, row in pairs(rows) do
-		row.Visible = q == "" or f.name:lower():find(q, 1, true) ~= nil
+	for f, row in pairs(rowByFeature) do
+		if q == "" or f.name:lower():find(q, 1, true) then
+			row.Visible = true
+		else
+			row.Visible = false
+		end
 	end
-	for p in pairs(selectPanels) do p.Visible = false end
+	for pg in pairs(pickers) do pg.Visible = false end
 end)
 
--- RUNTIME LOOPS
+-- SERVER BRIDGE
+local function parseFlag(flags, prefix)
+	for _, f in ipairs(flags or {}) do
+		if f:sub(1, #prefix) == prefix then return f:sub(#prefix + 1) end
+	end
+	return nil
+end
+
+local function dialog(titleText, fields, onConfirm)
+	local overlay = Instance.new("Frame")
+	overlay.Size = UDim2.new(1, 0, 1, 0)
+	overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	overlay.BackgroundTransparency = 0.45
+	overlay.ZIndex = 20
+	overlay.Parent = root
+
+	local box = Instance.new("Frame")
+	box.Size = UDim2.new(0, 300, 0, 60 + #fields * 46)
+	box.Position = UDim2.new(0.5, -150, 0.5, -(30 + #fields * 23))
+	box.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+	box.ZIndex = 21
+	box.Parent = overlay
+	corner(box, 8)
+	stroke(box)
+
+	local head = Instance.new("TextLabel")
+	head.Size = UDim2.new(1, -20, 0, 30)
+	head.Position = UDim2.new(0, 10, 0, 8)
+	head.BackgroundTransparency = 1
+	head.Text = titleText
+	head.Font = Enum.Font.GothamBold
+	head.TextSize = 13
+	head.TextColor3 = Color3.fromRGB(235, 235, 245)
+	head.TextXAlignment = Enum.TextXAlignment.Left
+	head.ZIndex = 21
+	head.Parent = box
+
+	local vals = {}
+	for i, field in ipairs(fields) do
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, -20, 0, 14)
+		lbl.Position = UDim2.new(0, 10, 0, 6 + i * 44 - 34)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = field.name
+		lbl.Font = Enum.Font.Gotham
+		lbl.TextSize = 11
+		lbl.TextColor3 = Color3.fromRGB(140, 140, 160)
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.ZIndex = 21
+		lbl.Parent = box
+
+		if field.type == "toggle" then
+			local b = Instance.new("TextButton")
+			b.Size = UDim2.new(1, -20, 0, 24)
+			b.Position = UDim2.new(0, 10, 0, 22 + i * 44 - 34)
+			b.BackgroundColor3 = Color3.fromRGB(35, 55, 42)
+			b.Text = "on"
+			b.Font = Enum.Font.GothamMedium
+			b.TextSize = 12
+			b.TextColor3 = Color3.fromRGB(150, 230, 180)
+			b.ZIndex = 21
+			b.Parent = box
+			corner(b, 5)
+			vals[i] = true
+			b.MouseButton1Click:Connect(function()
+				vals[i] = not vals[i]
+				b.Text = vals[i] and "on" or "off"
+				b.BackgroundColor3 = vals[i] and Color3.fromRGB(35, 55, 42) or Color3.fromRGB(45, 45, 55)
+				b.TextColor3 = vals[i] and Color3.fromRGB(150, 230, 180) or Color3.fromRGB(170, 170, 185)
+			end)
+		else
+			local t = Instance.new("TextBox")
+			t.Size = UDim2.new(1, -20, 0, 24)
+			t.Position = UDim2.new(0, 10, 0, 22 + i * 44 - 34)
+			t.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+			t.Text = field.default or ""
+			t.PlaceholderText = field.type == "player" and "name or all" or ""
+			t.PlaceholderColor3 = Color3.fromRGB(105, 105, 122)
+			t.Font = Enum.Font.Gotham
+			t.TextSize = 12
+			t.TextColor3 = Color3.fromRGB(225, 225, 235)
+			t.TextXAlignment = Enum.TextXAlignment.Left
+			t.ClearTextOnFocus = false
+			t.ZIndex = 21
+			t.Parent = box
+			corner(t, 5)
+			local tp = Instance.new("UIPadding", t)
+			tp.PaddingLeft = UDim.new(0, 8)
+			vals[i] = t
+		end
+	end
+
+	local function close()
+		overlay:Destroy()
+	end
+
+	local cancel = Instance.new("TextButton")
+	cancel.Size = UDim2.new(0, 130, 0, 26)
+	cancel.Position = UDim2.new(0, 10, 1, -34)
+	cancel.BackgroundColor3 = Color3.fromRGB(36, 36, 44)
+	cancel.Text = "Cancel"
+	cancel.Font = Enum.Font.GothamMedium
+	cancel.TextSize = 12
+	cancel.TextColor3 = Color3.fromRGB(200, 200, 215)
+	cancel.ZIndex = 21
+	cancel.Parent = box
+	corner(cancel, 5)
+	cancel.MouseButton1Click:Connect(close)
+
+	local ok = Instance.new("TextButton")
+	ok.Size = UDim2.new(0, 130, 0, 26)
+	ok.Position = UDim2.new(1, -140, 1, -34)
+	ok.BackgroundColor3 = Color3.fromRGB(48, 120, 78)
+	ok.Text = "Run"
+	ok.Font = Enum.Font.GothamBold
+	ok.TextSize = 12
+	ok.TextColor3 = Color3.fromRGB(220, 255, 235)
+	ok.ZIndex = 21
+	ok.Parent = box
+	corner(ok, 5)
+	ok.MouseButton1Click:Connect(function()
+		local out = {}
+		for i, v in pairs(vals) do
+			if typeof(v) == "Instance" then
+				out[i] = v.Text
+			else
+				out[i] = v
+			end
+		end
+		close()
+		onConfirm(out)
+	end)
+end
+
+local function runServer(command, args)
+	if not remote then return toast("no server script", true) end
+	task.spawn(function()
+		local ok, res = pcall(function()
+			return remote:InvokeServer(command, args)
+		end)
+		if not ok then return toast("server call failed", true) end
+		if type(res) ~= "table" then return toast("bad reply", true) end
+		toast(res.msg or "done", not res.ok)
+	end)
+end
+
+local function addServerRow(page, def)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 32)
+	row.BackgroundColor3 = Color3.fromRGB(23, 23, 29)
+	row.Parent = page
+	corner(row, 6)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -60, 1, 0)
+	lbl.Position = UDim2.new(0, 10, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = def.name
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 13
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextColor3 = Color3.fromRGB(220, 220, 235)
+	lbl.Parent = row
+
+	local args = def.args or {}
+	if #args == 0 then
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.new(1, 0, 1, 0)
+		btn.BackgroundTransparency = 1
+		btn.Text = ""
+		btn.Parent = row
+		btn.MouseButton1Click:Connect(function() runServer(def.name, {}) end)
+		return row
+	end
+
+	local run = Instance.new("TextButton")
+	run.Size = UDim2.new(0, 40, 0, 22)
+	run.Position = UDim2.new(1, -48, 0.5, -11)
+	run.BackgroundColor3 = Color3.fromRGB(40, 60, 48)
+	run.Text = "run"
+	run.Font = Enum.Font.GothamBold
+	run.TextSize = 11
+	run.TextColor3 = Color3.fromRGB(160, 235, 190)
+	run.Parent = row
+	corner(run, 4)
+
+	run.MouseButton1Click:Connect(function()
+		local fields = {}
+		for _, a in ipairs(args) do
+			table.insert(fields, {
+				name = a[1] .. (parseFlag(a, "optional") and " (optional)" or ""),
+				type = a[2],
+				default = parseFlag(a, "default"),
+			})
+		end
+		dialog(def.name, fields, function(vals)
+			local out = {}
+			for i, v in ipairs(vals) do
+				local spec = args[i]
+				if spec[2] == "number" then
+					out[i] = tonumber(v) or tonumber(parseFlag(spec, "default")) or 0
+				elseif spec[2] == "player" then
+					out[i] = tostring(v)
+				elseif spec[2] == "toggle" then
+					out[i] = v == true
+				else
+					out[i] = tostring(v)
+				end
+			end
+			runServer(def.name, out)
+		end)
+	end)
+	return row
+end
+
+local function buildServerCategory()
+	local page = pages.Server
+
+	local badge = Instance.new("TextLabel")
+	badge.Size = UDim2.new(1, -8, 0, 26)
+	badge.BackgroundColor3 = Color3.fromRGB(30, 46, 36)
+	badge.Font = Enum.Font.GothamMedium
+	badge.TextSize = 11
+	badge.TextColor3 = Color3.fromRGB(150, 235, 185)
+	badge.Text = "server script online"
+	badge.Parent = page
+	corner(badge, 5)
+
+	local info = ReplicatedStorage:FindFirstChild("UniversalAdmin")
+ local infoRemote = info and info:FindFirstChild("UA_Info")
+	if not infoRemote then
+		badge.TextColor3 = Color3.fromRGB(230, 180, 140)
+		badge.BackgroundColor3 = Color3.fromRGB(46, 38, 30)
+		badge.Text = "no server script: local only"
+		local hint = Instance.new("TextLabel")
+		hint.Size = UDim2.new(1, -8, 0, 120)
+		hint.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+		hint.Font = Enum.Font.Gotham
+		hint.TextSize = 11
+		hint.TextWrapped = true
+		hint.TextXAlignment = Enum.TextXAlignment.Left
+		hint.TextYAlignment = Enum.TextYAlignment.Top
+		hint.TextColor3 = Color3.fromRGB(160, 160, 180)
+		hint.Text = "  Install Server/UniversalAdminServer.lua into ServerScriptService to unlock kick, ban, bring, goto, freeze and the rest.\n\n  Local features in the other categories work without it."
+		hint.Parent = page
+		corner(hint, 5)
+		local hp = Instance.new("UIPadding", hint)
+		hp.PaddingTop = UDim.new(0, 8)
+		hp.PaddingRight = UDim.new(0, 8)
+		return
+	end
+
+	local ok, res = pcall(function() return infoRemote:InvokeServer() end)
+	if not ok or type(res) ~= "table" or not res.ok then
+		badge.TextColor3 = Color3.fromRGB(240, 150, 150)
+		badge.BackgroundColor3 = Color3.fromRGB(48, 32, 32)
+		badge.Text = (type(res) == "table" and res.msg) or "server unreachable"
+		return
+	end
+
+	modeLbl.Text = "SERVER"
+	modeLbl.TextColor3 = Color3.fromRGB(140, 240, 175)
+
+	local netFolder = ReplicatedStorage:FindFirstChild("UniversalAdmin")
+	remote = netFolder and netFolder:FindFirstChild("UA_Exec")
+
+	for _, def in ipairs(res.commands or {}) do
+		if def.category == "Players" and pages.Players then
+			addServerRow(pages.Players, def)
+		elseif def.category == "Server" then
+			addServerRow(page, def)
+		end
+	end
+end
+
+-- RUNTIME
 track(RunService.RenderStepped:Connect(function(dt)
-	-- fly movement
 	if S.fly then
 		local _, _, hrp = char()
 		if hrp then
@@ -678,19 +1063,10 @@ track(RunService.RenderStepped:Connect(function(dt)
 			if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
 			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
 			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
-			if dir.Magnitude > 0 then
-				hrp.CFrame += dir.Unit * S.speed * dt * 3
-			end
+			if dir.Magnitude > 0 then hrp.CFrame += dir.Unit * S.speed * dt * 3 end
 		end
 	end
-
-	-- esp
 	if S.esp then stepEsp() end
-	-- spin
-	if S.spin then
-		local _, _, hrp = char()
-		if hrp then hrp.CFrame *= CFrame.Angles(0, math.rad(8), 0) end
-	end
 end))
 
 track(UserInputService.JumpRequest:Connect(function()
@@ -703,26 +1079,19 @@ end))
 track(UserInputService.InputBegan:Connect(function(i, gp)
 	if gp then return end
 	if i.KeyCode == CONFIG.TOGGLE_KEY then
-		if not gui.Enabled then searchBox.Text = "" end
 		gui.Enabled = not gui.Enabled
 	end
 end))
 
--- REAPPLY ON RESPAWN
-track(LP.CharacterAdded:Connect(function(c)
+track(LP.CharacterAdded:Connect(function()
 	task.wait(1)
-	applySpeed(); applyJump(); applyFov()
+	applySpeed()
+	applyJump()
+	applyFov()
 	local _, h = char()
 	if h and S.god then h.MaxHealth = math.huge; h.Health = math.huge end
 	if S.invis then setInvis(true) end
 end))
-
--- MOBILE TOGGLE
-local mgui = Instance.new("ScreenGui")
-mgui.Name = "UniversalAdminMobile"
-mgui.ResetOnSpawn = false
-pcall(function() mgui.Parent = game:GetService("CoreGui") end)
-if not mgui.Parent then mgui.Parent = LP:WaitForChild("PlayerGui") end
 
 local mobile = Instance.new("TextButton")
 mobile.Size = UDim2.new(0, 44, 0, 44)
@@ -737,13 +1106,17 @@ corner(mobile, 22)
 stroke(mobile)
 mobile.MouseButton1Click:Connect(function() gui.Enabled = not gui.Enabled end)
 
-applySpeed(); applyJump(); applyFov()
+applySpeed()
+applyJump()
+applyFov()
+
+show("Character")
+buildServerCategory()
 
 local function unload()
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	conns = {}
-	removeEsp()
-	for _, d in ipairs(drawings) do pcall(function() d:Remove() end) end
+	dropEsp()
 	if flyBG then pcall(function() flyBG:Destroy() end) end
 	pcall(function() gui:Destroy() end)
 	pcall(function() mgui:Destroy() end)
@@ -752,4 +1125,4 @@ end
 
 _G.__UA_core = { unload = unload }
 
-toast("UniversalAdmin loaded - toggle: " .. CONFIG.TOGGLE_KEY.Name)
+toast("UniversalAdmin ready | toggle " .. CONFIG.TOGGLE_KEY.Name)

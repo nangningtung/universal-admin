@@ -1,52 +1,87 @@
 # UniversalAdmin
 
-Client-side admin panel for Roblox. Works on any map, no game-side install.
-Owner is auto-detected from the executor, so only you get the panel.
+Roblox admin panel in two parts:
 
-## Load
+| Part | File | Where | Gives you |
+|---|---|---|---|
+| Client | `UniversalAdmin.lua` | executor, any map | local admin: god, fly, speed, ESP, teleport |
+| Server | `Server/UniversalAdminServer.lua` | `ServerScriptService` | real server admin: kick, ban, bring, goto, freeze, server-wide actions |
+
+The client works alone. The server part is optional and only unlocks when the place has it installed.
+
+## Load the client
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/nangningtung/universal-admin/main/UniversalAdmin.lua"))()
 ```
 
-Toggle: `RightShift` (or the `A` button on mobile).
+Toggle: `RightShift`, or the `A` button on mobile. Header badge shows `LOCAL` or `SERVER`.
 
-## Features
+## Install the server part
 
-- God mode, heal, respawn
-- Walk speed / jump power / gravity / camera FOV sliders
-- Fly (WASD + Space / LeftCtrl), noclip, infinite jump
-- Invisible, fullbright, X-ray, player ESP with distance
-- Teleport list (players + world parts), copy position
-- Server hop, rejoin, unload
+1. Open your place in Roblox Studio.
+2. Insert a `Script` into `ServerScriptService`.
+3. Paste the contents of [Server/UniversalAdminServer.lua](Server/UniversalAdminServer.lua) into it.
+4. Set `OWNER_IDS = { <your user id> }` in the CONFIG block, or keep `ALLOW_GAME_OWNER = true` and publish the game from your own account.
+5. Publish. The client then shows `SERVER` and the server tab fills itself.
 
-Search box filters the list.
+Paste, do not loadstring: server scripts need `HttpService` enabled, and pasting avoids that dependency.
 
-## Config
-
-Top of `UniversalAdmin.lua`:
+## Server config
 
 ```lua
-AUTO_OWNER = true,        -- executor becomes owner
-OWNER_IDS = {},           -- extra user ids
-OWNER_NAMES = {},         -- extra usernames
-TOGGLE_KEY = Enum.KeyCode.RightShift,
+OWNER_IDS = {},          -- extra user ids
+OWNER_NAMES = {},        -- extra usernames
+ALLOW_GAME_OWNER = true, -- game creator (CreatorId) is admin automatically
+ALLOW_EVERYONE = false,  -- true = anyone with the panel can admin (dev only)
+RATE_LIMIT = 25,         -- calls per second per player
+BAN_STORE = "UniversalAdmin_Bans_v1", -- DataStore name, set false to disable bans
 ```
+
+Bans are keyed by user id, enforced on join, and persist through DataStore when it is available.
+
+## Categories
+
+**Character** god mode, heal, respawn, invisible
+**Movement** walk speed, jump power, infinite jump, fly, noclip
+**World** fullbright, X-ray, gravity, camera FOV
+**Players** ESP, teleport picker, plus server kick/ban/bring/goto/kill/heal/respawn/freeze/god/speed/jump/give tool when the server part is online
+**Server** teleport all, announce, shutdown, ban list
+**Extras** copy position, server hop, rejoin, reload, unload
+
+Search box filters inside the current category.
+
+## Server command list
+
+| Command | Arguments |
+|---|---|
+| Kick | player, reason |
+| Ban | player, reason |
+| Unban | userid |
+| Bring | player |
+| Goto | player |
+| Kill | player |
+| Heal | player |
+| Respawn | player |
+| Freeze | player, on/off |
+| God | player, on/off |
+| Speed | player, value |
+| JumpPower | player, value |
+| Give Tool | player, tool name |
+| Teleport All | none |
+| Announce | text |
+| Shutdown | none |
+| Ban List | none |
+
+`player` accepts a name, display name, prefix, or `all`.
 
 ## Limits
 
-This is a client script, so everything is local to your client.
-
-- Teleport to other players works through your own character, not the server.
-  Pushing other players needs a server-side script or a game that trusts client remotes.
-- `give tool`, `kill all`, `bring` are not included because they differ per game.
-- Server hop uses `TeleportService`, so it can fail inside a studio playtest.
-- ESP needs an executor with the `Drawing` API. Unsupported executors get a toast.
-
-## Files
-
-- `UniversalAdmin.lua` - the whole admin, single file
-- `LICENSE` - MIT
+- Client-side features are local to your client. The server part is what makes actions real for other players.
+- Teleporting other players, kicking and banning only work when `UniversalAdminServer` is installed and you are in `OWNER_IDS` (or you own the game).
+- ESP needs an executor with the `Drawing` API.
+- Server hop uses `TeleportService` and can fail inside a Studio playtest.
+- `Announce` uses a client-side label, because the server cannot draw UI. Games with their own announce system need a hook.
 
 ## License
 
