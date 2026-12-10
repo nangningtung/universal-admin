@@ -4,6 +4,8 @@
 -- UniversalAdminServer is installed in the place.
 -- Load: loadstring(game:HttpGet("https://raw.githubusercontent.com/nangningtung/universal-admin/main/UniversalAdmin.lua"))()
 
+local ok, runErr = xpcall(function()
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -20,6 +22,8 @@ if _G.__UA_core then
 end
 
 -- CONFIG
+local VERSION = "v3.1"
+
 local CONFIG = {
 	AUTO_OWNER = true,              -- executor user id becomes owner
 	OWNER_IDS = {},                 -- extra user ids
@@ -118,7 +122,7 @@ root.Position = UDim2.new(0, 40, 0, 60)
 root.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 root.BorderSizePixel = 0
 root.Active = true
-root.Draggable = true
+pcall(function() root.Draggable = true end)
 root.ClipsDescendants = true
 root.Parent = gui
 corner(root, 10)
@@ -138,7 +142,7 @@ titleLbl.Font = Enum.Font.GothamBold
 titleLbl.TextSize = 15
 titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 titleLbl.TextColor3 = Color3.fromRGB(235, 235, 245)
-titleLbl.Text = "UniversalAdmin"
+titleLbl.Text = "UniversalAdmin " .. VERSION
 titleLbl.Parent = title
 
 local subLbl = Instance.new("TextLabel")
@@ -179,6 +183,7 @@ local searchBox = Instance.new("TextBox")
 searchBox.Size = UDim2.new(1, -152, 0, 30)
 searchBox.Position = UDim2.new(0, 138, 0, 56)
 searchBox.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+searchBox.Text = ""
 searchBox.TextColor3 = Color3.fromRGB(230, 230, 240)
 searchBox.PlaceholderText = "Search in this category..."
 searchBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 118)
@@ -249,13 +254,14 @@ for _, cat in ipairs(CATEGORIES) do
 	page.CanvasSize = UDim2.new(0, 0, 0, 0)
 	page.Visible = false
 	page.Parent = content
+	pcall(function() page.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
 	local lay = Instance.new("UIListLayout")
 	lay.Padding = UDim.new(0, 6)
 	lay.Parent = page
 	lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 		page.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 8)
 	end)
-	btn.MouseButton1Click:Connect(function() show(cat) end)
+	b.MouseButton1Click:Connect(function() show(cat) end)
 	tabs[cat] = b
 	pages[cat] = page
 end
@@ -1111,7 +1117,7 @@ applyJump()
 applyFov()
 
 show("Character")
-buildServerCategory()
+pcall(buildServerCategory)
 
 local function unload()
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
@@ -1126,3 +1132,35 @@ end
 _G.__UA_core = { unload = unload }
 
 toast("UniversalAdmin ready | toggle " .. CONFIG.TOGGLE_KEY.Name)
+
+end, function(e)
+	return tostring(e) .. "\n" .. debug.traceback()
+end)
+
+if not ok then
+	warn("[UniversalAdmin] " .. tostring(runErr))
+	local eg = Instance.new("ScreenGui")
+	eg.Name = "UniversalAdminError"
+	eg.ResetOnSpawn = false
+	pcall(function() eg.Parent = game:GetService("CoreGui") end)
+	if not eg.Parent then
+		pcall(function() eg.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui") end)
+	end
+	local f = Instance.new("Frame")
+	f.Size = UDim2.new(0, 560, 0, 220)
+	f.Position = UDim2.new(0, 60, 0, 60)
+	f.BackgroundColor3 = Color3.fromRGB(26, 12, 12)
+	f.Parent = eg
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -20, 1, -20)
+	lbl.Position = UDim2.new(0, 10, 0, 10)
+	lbl.BackgroundTransparency = 1
+	lbl.TextWrapped = true
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextYAlignment = Enum.TextYAlignment.Top
+	lbl.Font = Enum.Font.Code
+	lbl.TextSize = 12
+	lbl.TextColor3 = Color3.fromRGB(255, 140, 140)
+	lbl.Text = "UniversalAdmin error:\n\n" .. tostring(runErr)
+	lbl.Parent = f
+end
