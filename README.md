@@ -47,7 +47,7 @@ Bans are keyed by user id, enforced on join, and persist through DataStore when 
 **World** fullbright, X-ray, gravity, camera FOV, remove fog, brightness, disable shadows  
 **Players** ESP, teleport picker, plus server kick/ban/bring/goto/kill/heal/respawn/freeze/god/speed/jump/give tool when the server part is online  
 **Server** teleport all, announce, shutdown, ban list  
-**Violence District** auto parry, auto moonwalk, auto repair generator, auto skill check, survivor/killer auto farm, instant escape, auto heal, customizable ESP (players, generators, pallets, vaults, gates), ESP color palettes, ESP styles, keybind manager, config profiles, gun, ragdoll, give tool, kill all
+**Violence District** auto skill check, auto repair generator (nearby), auto parry, auto heal, auto moonwalk, instant escape, TP nearest generator, survivor/killer auto farm, `VD ESP (All)` + customizable ESP (players, generators, pallets, vaults, gates), inline ESP styles & color palettes, quick save/load & config profiles, keybind manager, gun, ragdoll, give tool, kill all
 
 Search box filters inside the current category.
 

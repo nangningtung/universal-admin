@@ -372,6 +372,7 @@ local ESP_PALETTES = {
 	},
 }
 local ESP_STYLES = { "Box + Label", "Tracer + Label", "Highlight", "Minimal" }
+local ESP_PALETTE_NAMES = { "Neon", "Pastel", "High Contrast", "Monochrome", "Cyberpunk" }
 
 local vdCache = { t = 0, gens = {}, pallets = {}, vaults = {}, gates = {} }
 local function objPart(inst)
@@ -1040,10 +1041,10 @@ local function stepViolenceDistrict()
 		end
 	end
 
-	if S.vdAutoGen and not S.vdSurvFarm and now - vdStepT.gen > 0.4 then
+	if S.vdAutoGen and not S.vdSurvFarm and now - vdStepT.gen > 0.35 then
 		vdStepT.gen = now
 		local cache = vdScanObjects(false)
-		local bestGen, bestDist = nil, math.huge
+		local bestGen, bestDist = nil, 18
 		for _, gen in ipairs(cache.gens) do
 			local gp = objPart(gen)
 			local pp = gen:FindFirstChildWhichIsA("ProximityPrompt", true)
@@ -1051,12 +1052,10 @@ local function stepViolenceDistrict()
 			local done = (type(prog) == "number" and prog >= 100) or (pp and not pp.Enabled)
 			if gp and not done then
 				local d = (gp.Position - hrp.Position).Magnitude
-				if d < bestDist then bestGen, bestDist = gen, d end
+				if d <= bestDist then bestGen, bestDist = gen, d end
 			end
 		end
 		if bestGen then
-			local gp = objPart(bestGen)
-			if bestDist > 6 then hrp.CFrame = gp.CFrame * CFrame.new(0, 2, 4) end
 			firePrompt(bestGen)
 		end
 	end
@@ -1646,7 +1645,7 @@ end)
 add("Extras", "Unload Admin", "button", nil, function() _G.__UA_core.unload() end)
 
 -- KEYBINDS & CONFIG PROFILES
-local toggleControls, sliderControls = {}, {}
+local toggleControls, sliderControls, buttonControls = {}, {}, {}
 local keybinds = { ["Toggle Panel"] = CONFIG.TOGGLE_KEY }
 local pendingBind = nil
 
@@ -1666,14 +1665,15 @@ end
 
 local BINDABLE = {
 	"Toggle Panel",
-	"Auto Parry",
-	"Auto Moonwalk",
-	"Auto Repair Generator",
 	"Auto Skill Check",
+	"Auto Repair Generator",
+	"Auto Parry",
+	"Auto Heal",
+	"Auto Moonwalk",
+	"Instant Escape",
 	"Survivor Auto Farm",
 	"Killer Auto Farm",
-	"Instant Escape",
-	"Auto Heal",
+	"VD ESP (All)",
 	"ESP: Players",
 	"ESP: Generators",
 	"ESP: Pallets",
@@ -1747,11 +1747,21 @@ local function exportState()
 	}
 end
 
+local function refreshVdStyleLabels()
+	if buttonControls["ESP Style"] then
+		buttonControls["ESP Style"].Text = "ESP Style: " .. S.espStyle
+	end
+	if buttonControls["ESP Color Palette"] then
+		buttonControls["ESP Color Palette"].Text = "ESP Palette: " .. S.espPalette
+	end
+end
+
 local function applyProfileData(data)
 	if type(data) ~= "table" then return end
 	if data.espStyle then S.espStyle = data.espStyle end
 	if data.espPalette then S.espPalette = data.espPalette end
 	dropEsp()
+	refreshVdStyleLabels()
 	for name, val in pairs(data.toggles or {}) do setToggleState(name, val == true) end
 	for name, val in pairs(data.slides or {}) do setSliderState(name, val) end
 	if type(data.keybinds) == "table" then
@@ -1764,8 +1774,40 @@ local function applyProfileData(data)
 	end
 end
 
+local function tpNearestGen()
+	local _, _, hrp = char()
+	if not hrp then return toast("no character", true) end
+	local cache = vdScanObjects(true)
+	local bestGen, bestDist = nil, math.huge
+	for _, gen in ipairs(cache.gens) do
+		local gp = objPart(gen)
+		local pp = gen:FindFirstChildWhichIsA("ProximityPrompt", true)
+		local prog = gen:GetAttribute("Progress")
+		local done = (type(prog) == "number" and prog >= 100) or (pp and not pp.Enabled)
+		if gp and not done then
+			local d = (gp.Position - hrp.Position).Magnitude
+			if d < bestDist then bestGen, bestDist = gen, d end
+		end
+	end
+	if not bestGen then return toast("no unfinished generator", true) end
+	hrp.CFrame = objPart(bestGen).CFrame * CFrame.new(0, 2, 4)
+	toast("teleported to generator")
+end
+
+local function nextInList(list, cur)
+	for i, v in ipairs(list) do
+		if v == cur then return list[(i % #list) + 1] end
+	end
+	return list[1]
+end
+
+local VD_ESP_TOGGLES = { "ESP: Players", "ESP: Generators", "ESP: Pallets", "ESP: Vaults", "ESP: Gates" }
+
 -- VIOLENCE DISTRICT CATEGORY
+add("Violence District", "Auto Skill Check", "toggle", false, function(v) S.vdSkillCheck = v end)
+add("Violence District", "Auto Repair Generator", "toggle", false, function(v) S.vdAutoGen = v end)
 add("Violence District", "Auto Parry", "toggle", false, function(v) S.vdAutoParry = v end)
+add("Violence District", "Auto Heal", "toggle", false, function(v) S.vdAutoHeal = v end)
 add("Violence District", "Auto Moonwalk", "toggle", false, function(v)
 	S.vdMoonwalk = v
 	if not v then
@@ -1773,76 +1815,80 @@ add("Violence District", "Auto Moonwalk", "toggle", false, function(v)
 		if h then h.AutoRotate = true end
 	end
 end)
-add("Violence District", "Auto Repair Generator", "toggle", false, function(v) S.vdAutoGen = v end)
-add("Violence District", "Auto Skill Check", "toggle", false, function(v) S.vdSkillCheck = v end)
+add("Violence District", "Instant Escape", "button", nil, instantEscape)
+add("Violence District", "TP Nearest Generator", "button", nil, tpNearestGen)
 add("Violence District", "Survivor Auto Farm", "toggle", false, function(v) S.vdSurvFarm = v end)
 add("Violence District", "Killer Auto Farm", "toggle", false, function(v) S.vdKillFarm = v end)
-add("Violence District", "Instant Escape", "button", nil, instantEscape)
-add("Violence District", "Auto Heal", "toggle", false, function(v) S.vdAutoHeal = v end)
+add("Violence District", "VD ESP (All)", "toggle", false, function(v)
+	for _, name in ipairs(VD_ESP_TOGGLES) do setToggleState(name, v) end
+end)
 add("Violence District", "ESP: Players", "toggle", false, function(v) S.espPlayers = v; dropEsp() end)
 add("Violence District", "ESP: Generators", "toggle", false, function(v) S.espGens = v; dropEsp() end)
 add("Violence District", "ESP: Pallets", "toggle", false, function(v) S.espPallets = v; dropEsp() end)
 add("Violence District", "ESP: Vaults", "toggle", false, function(v) S.espVaults = v; dropEsp() end)
 add("Violence District", "ESP: Gates", "toggle", false, function(v) S.espGates = v; dropEsp() end)
 add("Violence District", "ESP Style", "button", nil, function()
-	local items = {}
-	for _, st in ipairs(ESP_STYLES) do
-		table.insert(items, { label = st .. (S.espStyle == st and "  [active]" or ""), value = st })
+	if not Drawing then
+		S.espStyle = "Highlight"
+		refreshVdStyleLabels()
+		return toast("no Drawing API, Highlight only", true)
 	end
-	openChoice("ESP Style", items, function(st)
-		if st ~= "Highlight" and not Drawing then
-			toast("no Drawing API, using Highlight", true)
-			st = "Highlight"
-		end
-		S.espStyle = st
-		dropEsp()
-		toast("ESP Style: " .. st)
-	end)
+	S.espStyle = nextInList(ESP_STYLES, S.espStyle)
+	dropEsp()
+	refreshVdStyleLabels()
+	toast("ESP Style: " .. S.espStyle)
 end)
 add("Violence District", "ESP Color Palette", "button", nil, function()
-	local items = {}
-	for name in pairs(ESP_PALETTES) do
-		table.insert(items, { label = name .. (S.espPalette == name and "  [active]" or ""), value = name })
-	end
-	table.sort(items, function(a, b) return a.value < b.value end)
-	openChoice("ESP Color Palette", items, function(name)
-		S.espPalette = name
-		dropEsp()
-		toast("ESP Palette: " .. name)
-	end)
+	S.espPalette = nextInList(ESP_PALETTE_NAMES, S.espPalette)
+	dropEsp()
+	refreshVdStyleLabels()
+	toast("ESP Palette: " .. S.espPalette)
+end)
+add("Violence District", "Quick Save", "button", nil, function()
+	local all = readProfiles()
+	all["default"] = exportState()
+	writeProfiles(all)
+	toast("saved: default")
+end)
+add("Violence District", "Quick Load", "button", nil, function()
+	local all = readProfiles()
+	if not all["default"] then return toast("no quick save yet", true) end
+	applyProfileData(all["default"])
+	toast("loaded: default")
 end)
 add("Violence District", "Keybind Manager", "button", nil, openKeybindManager)
-add("Violence District", "Save Config Profile", "button", nil, function()
-	dialog("Save Config Profile", { { name = "Profile Name", type = "text", default = "default" } }, function(vals)
-		local pname = tostring(vals[1] or ""):gsub("^%s+", ""):gsub("%s+$", "")
-		if pname == "" then return toast("invalid profile name", true) end
-		local all = readProfiles()
-		all[pname] = exportState()
-		writeProfiles(all)
-		toast("saved profile: " .. pname)
-	end)
-end)
-add("Violence District", "Load Config Profile", "button", nil, function()
-	local all = readProfiles()
-	local items = {}
-	for pname in pairs(all) do table.insert(items, { label = pname, value = pname }) end
-	table.sort(items, function(a, b) return a.value < b.value end)
-	if #items == 0 then return toast("no saved profiles", true) end
-	openChoice("Load Config Profile", items, function(pname)
-		applyProfileData(all[pname])
-		toast("loaded profile: " .. pname)
-	end)
-end)
-add("Violence District", "Delete Config Profile", "button", nil, function()
-	local all = readProfiles()
-	local items = {}
-	for pname in pairs(all) do table.insert(items, { label = pname, value = pname }) end
-	table.sort(items, function(a, b) return a.value < b.value end)
-	if #items == 0 then return toast("no saved profiles", true) end
-	openChoice("Delete Config Profile", items, function(pname)
-		all[pname] = nil
-		writeProfiles(all)
-		toast("deleted profile: " .. pname)
+add("Violence District", "Manage Profiles", "button", nil, function()
+	openChoice("Config Profiles", {
+		{ label = "Save New Profile...", value = "save" },
+		{ label = "Load Profile...", value = "load" },
+		{ label = "Delete Profile...", value = "delete" },
+	}, function(act)
+		if act == "save" then
+			dialog("Save Config Profile", { { name = "Profile Name", type = "text", default = "default" } }, function(vals)
+				local pname = tostring(vals[1] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+				if pname == "" then return toast("invalid profile name", true) end
+				local all = readProfiles()
+				all[pname] = exportState()
+				writeProfiles(all)
+				toast("saved profile: " .. pname)
+			end)
+		elseif act == "load" or act == "delete" then
+			local all = readProfiles()
+			local items = {}
+			for pname in pairs(all) do table.insert(items, { label = pname, value = pname }) end
+			table.sort(items, function(a, b) return a.value < b.value end)
+			if #items == 0 then return toast("no saved profiles", true) end
+			openChoice(act == "load" and "Load Config Profile" or "Delete Config Profile", items, function(pname)
+				if act == "load" then
+					applyProfileData(all[pname])
+					toast("loaded profile: " .. pname)
+				else
+					all[pname] = nil
+					writeProfiles(all)
+					toast("deleted profile: " .. pname)
+				end
+			end)
+		end
 	end)
 end)
 add("Violence District", "Gun", "button", nil, vdGun)
@@ -2021,10 +2067,14 @@ for _, f in ipairs(features) do
 	local row
 	if f.kind == "toggle" then row = buildToggle(page, f)
 	elseif f.kind == "slide" then row = buildSlider(page, f)
-	else row = buildButton(page, f.name, f.onChange) end
+	else
+		row = buildButton(page, f.name, f.onChange)
+		buttonControls[f.name] = row
+	end
 	rowByFeature[f] = row
 	featureByName[f.name] = f
 end
+refreshVdStyleLabels()
 
 searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 	local q = searchBox.Text:lower()
