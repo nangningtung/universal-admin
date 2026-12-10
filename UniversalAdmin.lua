@@ -35,13 +35,14 @@ local CONFIG = {
 local S = {
 	god = false, fly = false, noclip = false, invis = false, fullbright = false,
 	esp = false, espPlayers = false, espGens = false, espPallets = false, espVaults = false, espGates = false,
+	espHooks = false, espHatch = false,
 	espStyle = "Box + Label", espPalette = "Neon",
 	xray = false, infjump = false, clicktp = false, fog = false,
 	sprint = false, guihide = false, fpsboost = false, sit = false,
 	speed = 16, jump = 50, fov = 70, gravity = 196.2, maxhp = 100, clock = 14, flyspeed = 60,
 	bodyscale = 1, antivoid = false, ragdoll = false,
 	vdAutoParry = false, vdMoonwalk = false, vdSurvFarm = false, vdKillFarm = false, vdAutoHeal = false,
-	vdAutoGen = false, vdSkillCheck = false,
+	vdAutoGen = false, vdSkillCheck = false, vdAutoUnhook = false, vdAutoPallet = false, vdClearScreen = false, vdHitbox = false,
 }
 local conns = {}
 local flyBG
@@ -337,6 +338,8 @@ local ESP_PALETTES = {
 		pallet = Color3.fromRGB(255, 150, 50),
 		vault = Color3.fromRGB(190, 110, 255),
 		gate = Color3.fromRGB(90, 255, 140),
+		hook = Color3.fromRGB(255, 100, 120),
+		hatch = Color3.fromRGB(200, 255, 255),
 	},
 	Pastel = {
 		killer = Color3.fromRGB(255, 145, 165),
@@ -345,6 +348,8 @@ local ESP_PALETTES = {
 		pallet = Color3.fromRGB(255, 195, 140),
 		vault = Color3.fromRGB(210, 175, 255),
 		gate = Color3.fromRGB(155, 245, 185),
+		hook = Color3.fromRGB(255, 170, 185),
+		hatch = Color3.fromRGB(210, 245, 255),
 	},
 	["High Contrast"] = {
 		killer = Color3.fromRGB(255, 0, 0),
@@ -353,6 +358,8 @@ local ESP_PALETTES = {
 		pallet = Color3.fromRGB(255, 128, 0),
 		vault = Color3.fromRGB(255, 0, 255),
 		gate = Color3.fromRGB(0, 255, 0),
+		hook = Color3.fromRGB(255, 60, 120),
+		hatch = Color3.fromRGB(255, 255, 255),
 	},
 	Monochrome = {
 		killer = Color3.fromRGB(255, 255, 255),
@@ -361,6 +368,8 @@ local ESP_PALETTES = {
 		pallet = Color3.fromRGB(150, 150, 160),
 		vault = Color3.fromRGB(125, 125, 135),
 		gate = Color3.fromRGB(235, 235, 240),
+		hook = Color3.fromRGB(190, 190, 200),
+		hatch = Color3.fromRGB(245, 245, 255),
 	},
 	Cyberpunk = {
 		killer = Color3.fromRGB(255, 45, 145),
@@ -369,15 +378,25 @@ local ESP_PALETTES = {
 		pallet = Color3.fromRGB(255, 110, 40),
 		vault = Color3.fromRGB(160, 60, 255),
 		gate = Color3.fromRGB(50, 255, 170),
+		hook = Color3.fromRGB(255, 80, 170),
+		hatch = Color3.fromRGB(140, 255, 250),
 	},
 }
 local ESP_STYLES = { "Box + Label", "Tracer + Label", "Highlight", "Minimal" }
 local ESP_PALETTE_NAMES = { "Neon", "Pastel", "High Contrast", "Monochrome", "Cyberpunk" }
 
-local vdCache = { t = 0, gens = {}, pallets = {}, vaults = {}, gates = {} }
+local vdCache = { t = 0, gens = {}, pallets = {}, vaults = {}, gates = {}, hooks = {}, hatches = {} }
 local function objPart(inst)
 	if inst:IsA("BasePart") then return inst end
 	if inst:IsA("Model") then return inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart") end
+	return nil
+end
+
+local function genProgress(gen)
+	local prog = gen:GetAttribute("Progress")
+	if type(prog) == "number" then return prog end
+	local nv = gen:FindFirstChild("Progress", true)
+	if nv and (nv:IsA("NumberValue") or nv:IsA("IntValue")) then return nv.Value end
 	return nil
 end
 
@@ -385,7 +404,7 @@ local function vdScanObjects(force)
 	local now = os.clock()
 	if not force and now - vdCache.t < 1.5 then return vdCache end
 	vdCache.t = now
-	vdCache.gens, vdCache.pallets, vdCache.vaults, vdCache.gates = {}, {}, {}, {}
+	vdCache.gens, vdCache.pallets, vdCache.vaults, vdCache.gates, vdCache.hooks, vdCache.hatches = {}, {}, {}, {}, {}, {}
 	local seen = {}
 	for _, d in ipairs(Workspace:GetDescendants()) do
 		if not charPart(d) and (d:IsA("Model") or d:IsA("BasePart")) then
@@ -399,6 +418,10 @@ local function vdScanObjects(force)
 				targetList = vdCache.vaults
 			elseif n:find("gate", 1, true) or n:find("exit", 1, true) then
 				targetList = vdCache.gates
+			elseif n:find("hook", 1, true) or n:find("cage", 1, true) then
+				targetList = vdCache.hooks
+			elseif n:find("hatch", 1, true) or n:find("trapdoor", 1, true) then
+				targetList = vdCache.hatches
 			end
 			if targetList then
 				local key = d:IsA("BasePart") and d.Parent and d.Parent:IsA("Model") and d.Parent or d
@@ -451,7 +474,7 @@ local function dropEsp()
 end
 
 local function anyEspEnabled()
-	return S.esp or S.espPlayers or S.espGens or S.espPallets or S.espVaults or S.espGates
+	return S.esp or S.espPlayers or S.espGens or S.espPallets or S.espVaults or S.espGates or S.espHooks or S.espHatch
 end
 
 local function setDrawVisible(t, v)
@@ -486,7 +509,7 @@ local function stepEsp()
 		end
 	end
 
-	if S.espGens or S.espPallets or S.espVaults or S.espGates then
+	if S.espGens or S.espPallets or S.espVaults or S.espGates or S.espHooks or S.espHatch then
 		local cache = vdScanObjects(false)
 		local function pushList(enabled, list, tag, col)
 			if not enabled then return end
@@ -494,8 +517,11 @@ local function stepEsp()
 				if obj.Parent then
 					local p = objPart(obj)
 					if p then
-						local prog = obj:GetAttribute("Progress")
-						local suffix = type(prog) == "number" and (" " .. math.floor(prog) .. "%") or ""
+						local prog = genProgress(obj)
+						local suffix = ""
+						if type(prog) == "number" then
+							suffix = prog >= 100 and " [DONE]" or (" " .. math.floor(prog) .. "%")
+						end
 						table.insert(targets, {
 							key = obj,
 							adornee = obj,
@@ -512,6 +538,8 @@ local function stepEsp()
 		pushList(S.espPallets, cache.pallets, "Pallet", pal.pallet)
 		pushList(S.espVaults, cache.vaults, "Vault", pal.vault)
 		pushList(S.espGates, cache.gates, "Gate", pal.gate)
+		pushList(S.espHooks, cache.hooks, "Hook", pal.hook)
+		pushList(S.espHatch, cache.hatches, "Hatch", pal.hatch)
 	end
 
 	local activeKeys = {}
@@ -935,7 +963,55 @@ local function instantEscape()
 	toast("teleported to exit gate")
 end
 
-local vdStepT = { parry = 0, heal = 0, surv = 0, kill = 0, gen = 0, skill = 0 }
+local vdStepT = { parry = 0, heal = 0, surv = 0, kill = 0, gen = 0, skill = 0, unhook = 0, pallet = 0, hitbox = 0 }
+local vdClearSaved = {}
+local function setClearScreen(on)
+	S.vdClearScreen = on
+	for _, eff in ipairs(Lighting:GetChildren()) do
+		if eff:IsA("BlurEffect") or eff:IsA("ColorCorrectionEffect") or eff:IsA("BloomEffect") or eff:IsA("SunRaysEffect") then
+			if on then
+				if vdClearSaved[eff] == nil then vdClearSaved[eff] = eff.Enabled end
+				eff.Enabled = false
+			elseif vdClearSaved[eff] ~= nil then
+				eff.Enabled = vdClearSaved[eff]
+			end
+		end
+	end
+	local pg = LP:FindFirstChild("PlayerGui")
+	if pg then
+		for _, g in ipairs(pg:GetDescendants()) do
+			if g:IsA("GuiObject") and not g:IsDescendantOf(gui) then
+				local n = g.Name:lower()
+				if n:find("blind", 1, true) or n:find("flash", 1, true) or n:find("blood", 1, true) or n:find("vignette", 1, true) or n:find("hurt", 1, true) then
+					g.Visible = not on
+				end
+			end
+		end
+	end
+	if not on then vdClearSaved = {} end
+end
+
+local function applyHitbox(on)
+	S.vdHitbox = on
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= LP and not isKillerPlayer(pl) then
+			local _, _, ohrp = charOfPlayer(pl)
+			if ohrp then
+				pcall(function()
+					if on then
+						ohrp.Size = Vector3.new(10, 10, 10)
+						ohrp.Transparency = 0.7
+						ohrp.CanCollide = false
+					else
+						ohrp.Size = Vector3.new(2, 2, 1)
+						ohrp.Transparency = 1
+					end
+				end)
+			end
+		end
+	end
+end
+
 local function stepViolenceDistrict()
 	local c, h, hrp = char()
 	if not c or not h or not hrp then return end
@@ -1093,6 +1169,72 @@ local function stepViolenceDistrict()
 				end
 			end
 		end
+	end
+
+	if S.vdAutoUnhook and now - vdStepT.unhook > 0.35 then
+		vdStepT.unhook = now
+		local cache = vdScanObjects(false)
+		local rescued = false
+		for _, hk in ipairs(cache.hooks) do
+			local hp = objPart(hk)
+			if hp and (hp.Position - hrp.Position).Magnitude <= 16 then
+				firePrompt(hk)
+				rescued = true
+				break
+			end
+		end
+		if not rescued then
+			for _, d in ipairs(Workspace:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Enabled then
+					local act = (d.ActionText .. " " .. d.ObjectText):lower()
+					if act:find("unhook", 1, true) or act:find("rescue", 1, true) or act:find("save", 1, true) then
+						local p = d.Parent and (d.Parent:IsA("BasePart") and d.Parent or d.Parent:FindFirstChildWhichIsA("BasePart"))
+						if p and (p.Position - hrp.Position).Magnitude <= 16 then
+							firePrompt(d)
+							rescued = true
+							break
+						end
+					end
+				end
+			end
+		end
+		if rescued then fireRemoteByName("unhook") end
+	end
+
+	if S.vdAutoPallet and now - vdStepT.pallet > 0.45 then
+		vdStepT.pallet = now
+		local killerPos = nil
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= LP and isKillerPlayer(pl) then
+				local _, oh, ohrp = charOfPlayer(pl)
+				if ohrp and oh and oh.Health > 0 and (ohrp.Position - hrp.Position).Magnitude <= 14 then
+					killerPos = ohrp.Position
+					break
+				end
+			end
+		end
+		if killerPos then
+			local cache = vdScanObjects(false)
+			for _, pal in ipairs(cache.pallets) do
+				local pp = objPart(pal)
+				if pp and (pp.Position - hrp.Position).Magnitude <= 12 and (pp.Position - killerPos).Magnitude <= 11 then
+					firePrompt(pal)
+					fireRemoteByName("pallet")
+					break
+				end
+			end
+		end
+	end
+
+	if S.vdClearScreen and now - vdStepT.hitbox > 0.6 then
+		setClearScreen(true)
+	end
+
+	if S.vdHitbox and now - vdStepT.hitbox > 0.6 then
+		vdStepT.hitbox = now
+		applyHitbox(true)
+	elseif S.vdClearScreen and now - vdStepT.hitbox > 0.6 then
+		vdStepT.hitbox = now
 	end
 
 	if S.vdKillFarm and now - vdStepT.kill > 0.25 then
@@ -1794,6 +1936,23 @@ local function tpNearestGen()
 	toast("teleported to generator")
 end
 
+local function tpNearestHatch()
+	local _, _, hrp = char()
+	if not hrp then return toast("no character", true) end
+	local cache = vdScanObjects(true)
+	local best, bestDist = nil, math.huge
+	for _, h in ipairs(cache.hatches) do
+		local hp = objPart(h)
+		if hp then
+			local d = (hp.Position - hrp.Position).Magnitude
+			if d < bestDist then best, bestDist = h, d end
+		end
+	end
+	if not best then return toast("no hatch found", true) end
+	hrp.CFrame = objPart(best).CFrame * CFrame.new(0, 3, 0)
+	toast("teleported to hatch")
+end
+
 local function nextInList(list, cur)
 	for i, v in ipairs(list) do
 		if v == cur then return list[(i % #list) + 1] end
@@ -1801,13 +1960,16 @@ local function nextInList(list, cur)
 	return list[1]
 end
 
-local VD_ESP_TOGGLES = { "ESP: Players", "ESP: Generators", "ESP: Pallets", "ESP: Vaults", "ESP: Gates" }
+local VD_ESP_TOGGLES = { "ESP: Players", "ESP: Generators", "ESP: Pallets", "ESP: Vaults", "ESP: Gates", "ESP: Hooks", "ESP: Hatch" }
 
 -- VIOLENCE DISTRICT CATEGORY
+add("Violence District", "SURVIVOR & COMBAT", "header", Color3.fromRGB(95, 200, 255))
 add("Violence District", "Auto Skill Check", "toggle", false, function(v) S.vdSkillCheck = v end)
 add("Violence District", "Auto Repair Generator", "toggle", false, function(v) S.vdAutoGen = v end)
 add("Violence District", "Auto Parry", "toggle", false, function(v) S.vdAutoParry = v end)
 add("Violence District", "Auto Heal", "toggle", false, function(v) S.vdAutoHeal = v end)
+add("Violence District", "Auto Unhook", "toggle", false, function(v) S.vdAutoUnhook = v end)
+add("Violence District", "Auto Pallet Drop", "toggle", false, function(v) S.vdAutoPallet = v end)
 add("Violence District", "Auto Moonwalk", "toggle", false, function(v)
 	S.vdMoonwalk = v
 	if not v then
@@ -1815,10 +1977,17 @@ add("Violence District", "Auto Moonwalk", "toggle", false, function(v)
 		if h then h.AutoRotate = true end
 	end
 end)
+add("Violence District", "Clear Screen / Anti-Blind", "toggle", false, setClearScreen)
+
+add("Violence District", "TELEPORT & FARM", "header", Color3.fromRGB(255, 180, 75))
 add("Violence District", "Instant Escape", "button", nil, instantEscape)
 add("Violence District", "TP Nearest Generator", "button", nil, tpNearestGen)
+add("Violence District", "TP Nearest Hatch", "button", nil, tpNearestHatch)
 add("Violence District", "Survivor Auto Farm", "toggle", false, function(v) S.vdSurvFarm = v end)
 add("Violence District", "Killer Auto Farm", "toggle", false, function(v) S.vdKillFarm = v end)
+add("Violence District", "Hitbox Expander", "toggle", false, applyHitbox)
+
+add("Violence District", "ESP & VISUAL", "header", Color3.fromRGB(140, 240, 160))
 add("Violence District", "VD ESP (All)", "toggle", false, function(v)
 	for _, name in ipairs(VD_ESP_TOGGLES) do setToggleState(name, v) end
 end)
@@ -1827,6 +1996,8 @@ add("Violence District", "ESP: Generators", "toggle", false, function(v) S.espGe
 add("Violence District", "ESP: Pallets", "toggle", false, function(v) S.espPallets = v; dropEsp() end)
 add("Violence District", "ESP: Vaults", "toggle", false, function(v) S.espVaults = v; dropEsp() end)
 add("Violence District", "ESP: Gates", "toggle", false, function(v) S.espGates = v; dropEsp() end)
+add("Violence District", "ESP: Hooks", "toggle", false, function(v) S.espHooks = v; dropEsp() end)
+add("Violence District", "ESP: Hatch", "toggle", false, function(v) S.espHatch = v; dropEsp() end)
 add("Violence District", "ESP Style", "button", nil, function()
 	if not Drawing then
 		S.espStyle = "Highlight"
@@ -1844,6 +2015,8 @@ add("Violence District", "ESP Color Palette", "button", nil, function()
 	refreshVdStyleLabels()
 	toast("ESP Palette: " .. S.espPalette)
 end)
+
+add("Violence District", "CONFIG & PROFILES", "header", Color3.fromRGB(185, 145, 255))
 add("Violence District", "Quick Save", "button", nil, function()
 	local all = readProfiles()
 	all["default"] = exportState()
@@ -1891,6 +2064,8 @@ add("Violence District", "Manage Profiles", "button", nil, function()
 		end
 	end)
 end)
+
+add("Violence District", "ADMIN / EXTRA", "header", Color3.fromRGB(255, 100, 120))
 add("Violence District", "Gun", "button", nil, vdGun)
 add("Violence District", "Ragdoll", "toggle", false, setRagdoll)
 add("Violence District", "Give Tool", "button", nil, giveToolPicker)
@@ -1903,20 +2078,64 @@ local function attach(page, row)
 	row.Parent = page
 end
 
+local DANGER_ROWS = { ["Kill All"] = true, ["Killer Auto Farm"] = true }
+local MODE_ROWS = { ["ESP Style"] = true, ["ESP Color Palette"] = true }
+
+local function buildHeader(page, f)
+	local col = typeof(f.value) == "Color3" and f.value or Color3.fromRGB(110, 165, 255)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 22)
+	row.BackgroundTransparency = 1
+	attach(page, row)
+
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.new(0, 3, 0, 12)
+	bar.Position = UDim2.new(0, 2, 0.5, -6)
+	bar.BackgroundColor3 = col
+	bar.BorderSizePixel = 0
+	bar.Parent = row
+	corner(bar, 2)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -12, 1, 0)
+	lbl.Position = UDim2.new(0, 10, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = f.name
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextColor3 = col
+	lbl.Parent = row
+	return row
+end
+
 local function buildButton(page, name, cb)
+	local danger = DANGER_ROWS[name]
 	local row = Instance.new("TextButton")
 	row.Size = UDim2.new(1, -8, 0, 32)
-	row.BackgroundColor3 = Color3.fromRGB(23, 23, 29)
+	row.BackgroundColor3 = danger and Color3.fromRGB(34, 22, 26) or Color3.fromRGB(23, 23, 29)
 	row.Text = name
 	row.Font = Enum.Font.GothamMedium
 	row.TextSize = 13
-	row.TextColor3 = Color3.fromRGB(220, 220, 235)
+	row.TextColor3 = danger and Color3.fromRGB(255, 130, 140) or Color3.fromRGB(220, 220, 235)
 	row.TextXAlignment = Enum.TextXAlignment.Left
 	row.AutoButtonColor = true
 	attach(page, row)
 	corner(row, 6)
 	local p = Instance.new("UIPadding", row)
 	p.PaddingLeft = UDim.new(0, 10)
+
+	local badge = Instance.new("TextLabel")
+	badge.Size = UDim2.new(0, 42, 0, 16)
+	badge.Position = UDim2.new(1, -50, 0.5, -8)
+	badge.BackgroundColor3 = danger and Color3.fromRGB(70, 30, 38) or Color3.fromRGB(34, 34, 44)
+	badge.Text = danger and "KILL" or (MODE_ROWS[name] and "MODE" or (name:sub(1, 3) == "TP " and "TP" or "ACT"))
+	badge.Font = Enum.Font.GothamBold
+	badge.TextSize = 9
+	badge.TextColor3 = danger and Color3.fromRGB(255, 160, 170) or Color3.fromRGB(150, 155, 180)
+	badge.Parent = row
+	corner(badge, 4)
+
 	row.MouseButton1Click:Connect(function()
 		local ok, err = pcall(cb)
 		if not ok then toast(tostring(err), true) end
@@ -1925,9 +2144,10 @@ local function buildButton(page, name, cb)
 end
 
 local function buildToggle(page, f)
+	local danger = DANGER_ROWS[f.name]
 	local row = Instance.new("Frame")
 	row.Size = UDim2.new(1, -8, 0, 32)
-	row.BackgroundColor3 = Color3.fromRGB(23, 23, 29)
+	row.BackgroundColor3 = danger and Color3.fromRGB(34, 22, 26) or Color3.fromRGB(23, 23, 29)
 	attach(page, row)
 	corner(row, 6)
 
@@ -1945,7 +2165,7 @@ local function buildToggle(page, f)
 	lbl.Font = Enum.Font.GothamMedium
 	lbl.TextSize = 13
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.TextColor3 = Color3.fromRGB(220, 220, 235)
+	lbl.TextColor3 = danger and Color3.fromRGB(255, 130, 140) or Color3.fromRGB(220, 220, 235)
 	lbl.Parent = row
 
 	local pill = Instance.new("Frame")
@@ -2061,25 +2281,52 @@ local function buildSlider(page, f)
 	return row
 end
 
+local vdStatusLbl
+if pages["Violence District"] then
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.new(1, -8, 0, 28)
+	bar.BackgroundColor3 = Color3.fromRGB(20, 24, 34)
+	bar.Parent = pages["Violence District"]
+	corner(bar, 6)
+	stroke(bar, Color3.fromRGB(55, 90, 145))
+
+	vdStatusLbl = Instance.new("TextLabel")
+	vdStatusLbl.Size = UDim2.new(1, -16, 1, 0)
+	vdStatusLbl.Position = UDim2.new(0, 8, 0, 0)
+	vdStatusLbl.BackgroundTransparency = 1
+	vdStatusLbl.Text = "Killer: -   |   Gen: 0/0"
+	vdStatusLbl.Font = Enum.Font.GothamMedium
+	vdStatusLbl.TextSize = 11
+	vdStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	vdStatusLbl.TextColor3 = Color3.fromRGB(165, 200, 255)
+	vdStatusLbl.Parent = bar
+end
+
 local featureByName = {}
 for _, f in ipairs(features) do
 	local page = pages[f.cat]
 	local row
-	if f.kind == "toggle" then row = buildToggle(page, f)
-	elseif f.kind == "slide" then row = buildSlider(page, f)
+	if f.kind == "header" then
+		row = buildHeader(page, f)
+	elseif f.kind == "toggle" then
+		row = buildToggle(page, f)
+	elseif f.kind == "slide" then
+		row = buildSlider(page, f)
 	else
 		row = buildButton(page, f.name, f.onChange)
 		buttonControls[f.name] = row
 	end
 	rowByFeature[f] = row
-	featureByName[f.name] = f
+	if f.kind ~= "header" then featureByName[f.name] = f end
 end
 refreshVdStyleLabels()
 
 searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 	local q = searchBox.Text:lower()
 	for f, row in pairs(rowByFeature) do
-		if q == "" or f.name:lower():find(q, 1, true) then
+		if f.kind == "header" then
+			row.Visible = (q == "")
+		elseif q == "" or f.name:lower():find(q, 1, true) then
 			row.Visible = true
 		else
 			row.Visible = false
@@ -2384,6 +2631,7 @@ local function buildServerCategory()
 end
 
 -- RUNTIME
+local vdStatusT = 0
 track(RunService.RenderStepped:Connect(function(dt)
 	if S.fly then
 		local _, _, hrp = char()
@@ -2400,8 +2648,32 @@ track(RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 	if anyEspEnabled() then stepEsp() end
-	if S.vdAutoParry or S.vdMoonwalk or S.vdSurvFarm or S.vdKillFarm or S.vdAutoHeal or S.vdAutoGen or S.vdSkillCheck then
+	if S.vdAutoParry or S.vdMoonwalk or S.vdSurvFarm or S.vdKillFarm or S.vdAutoHeal or S.vdAutoGen or S.vdSkillCheck or S.vdAutoUnhook or S.vdAutoPallet or S.vdClearScreen or S.vdHitbox then
 		stepViolenceDistrict()
+	end
+	if vdStatusLbl and pages["Violence District"] and pages["Violence District"].Visible then
+		local now = os.clock()
+		if now - vdStatusT > 0.5 then
+			vdStatusT = now
+			local _, _, myHrp = char()
+			local killerStr = "-"
+			for _, pl in ipairs(Players:GetPlayers()) do
+				if pl ~= LP and isKillerPlayer(pl) then
+					local _, _, ohrp = charOfPlayer(pl)
+					local dist = (ohrp and myHrp) and (" (" .. math.floor((ohrp.Position - myHrp.Position).Magnitude) .. "m)") or ""
+					killerStr = pl.Name .. dist
+					break
+				end
+			end
+			local cache = vdScanObjects(false)
+			local rem = 0
+			for _, g in ipairs(cache.gens) do
+				local prog = genProgress(g)
+				local pp = g:FindFirstChildWhichIsA("ProximityPrompt", true)
+				if not ((type(prog) == "number" and prog >= 100) or (pp and not pp.Enabled)) then rem += 1 end
+			end
+			vdStatusLbl.Text = "Killer: " .. killerStr .. "   |   Gen: " .. rem .. "/" .. #cache.gens
+		end
 	end
 end))
 
