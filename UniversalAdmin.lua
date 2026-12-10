@@ -22,7 +22,7 @@ if _G.__UA_core then
 end
 
 -- CONFIG
-local VERSION = "v3.1"
+local VERSION = "v4.0"
 
 local CONFIG = {
 	AUTO_OWNER = true,              -- executor user id becomes owner
@@ -34,8 +34,10 @@ local CONFIG = {
 
 local S = {
 	god = false, fly = false, noclip = false, invis = false, fullbright = false,
-	esp = false, xray = false, infjump = false,
-	speed = 16, jump = 50, fov = 70, gravity = 196.2,
+	esp = false, xray = false, infjump = false, clicktp = false, fog = false,
+	sprint = false, guihide = false, fpsboost = false, sit = false,
+	speed = 16, jump = 50, fov = 70, gravity = 196.2, maxhp = 100, clock = 14, flyspeed = 60,
+	bodyscale = 1, antivoid = false,
 }
 local conns = {}
 local flyBG
@@ -406,6 +408,455 @@ local function copyPosition()
 	end
 end
 
+-- MOVEMENT / TARGET HELPERS
+local function charOfPlayer(pl)
+	local c = pl and pl.Character
+	return c, c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function stopMotion(hrp)
+	pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
+	pcall(function() hrp.Velocity = Vector3.zero end)
+end
+
+local function moveHrp(cf)
+	local _, _, hrp = char()
+	if not hrp then
+		toast("no character", true)
+		return false
+	end
+	hrp.CFrame = cf
+	stopMotion(hrp)
+	return true
+end
+
+local function mouseHit()
+	local cam = Workspace.CurrentCamera
+	if not cam then return nil end
+	local m = UserInputService:GetMouseLocation()
+	local ray = cam:ScreenPointToRay(m.X, m.Y)
+	local params = RaycastParams.new()
+	local okExc = pcall(function() params.FilterType = Enum.RaycastFilterType.Exclude end)
+	if not okExc then pcall(function() params.FilterType = Enum.RaycastFilterType.Blacklist end) end
+	params.FilterDescendantsInstances = { LP.Character }
+	local res = Workspace:Raycast(ray.Origin, ray.Direction * 2000, params)
+	return res and res.Position or nil
+end
+
+local function tpToMouse()
+	local p = mouseHit()
+	if not p then return toast("nothing under the cursor", true) end
+	if moveHrp(CFrame.new(p + Vector3.new(0, 3, 0))) then toast("teleported") end
+end
+
+local clickConn
+local function setClickTp(on)
+	S.clicktp = on
+	if on then
+		if clickConn then return end
+		clickConn = track(UserInputService.InputBegan:Connect(function(i, processed)
+			if processed or not S.clicktp then return end
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				local p = mouseHit()
+				if p then moveHrp(CFrame.new(p + Vector3.new(0, 3, 0))) end
+			end
+		end))
+	elseif clickConn then
+		pcall(function() clickConn:Disconnect() end)
+		clickConn = nil
+	end
+end
+
+local antiAfkConn
+local function setAntiAfk(on)
+	if on then
+		if antiAfkConn then return end
+		antiAfkConn = LP.Idled:Connect(function()
+			local vu = game:GetService("VirtualUser")
+			pcall(function() vu:CaptureController() end)
+			pcall(function() vu:ClickButton2(Vector2.new()) end)
+		end)
+	elseif antiAfkConn then
+		pcall(function() antiAfkConn:Disconnect() end)
+		antiAfkConn = nil
+	end
+end
+
+local sprintConn
+local function setSprint(on)
+	S.sprint = on
+	if not on then
+		if sprintConn then
+			pcall(function() sprintConn:Disconnect() end)
+			sprintConn = nil
+		end
+		applySpeed()
+		return
+	end
+	if sprintConn then return end
+	sprintConn = track(RunService.RenderStepped:Connect(function()
+		local _, h = char()
+		if not h then return end
+		local base = math.max(1, S.speed)
+		h.WalkSpeed = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) and base * 2 or base
+	end))
+end
+
+local function setGuiHide(on)
+	S.guihide = on
+	local pg = LP:FindFirstChildOfClass("PlayerGui")
+	if not pg then return end
+	for _, g in ipairs(pg:GetChildren()) do
+		if g:IsA("ScreenGui") and g ~= gui and g ~= mgui then
+			pcall(function() g.Enabled = not on end)
+		end
+	end
+	if on then toast("other GUIs hidden") end
+end
+
+local showOutput
+
+local function playerList()
+	local lines = {}
+	local _, _, myHrp = char()
+	local list = Players:GetPlayers()
+	table.sort(list, function(a, b) return a.Name:lower() < b.Name:lower() end)
+	for _, pl in ipairs(list) do
+		local _, h, hrp = charOfPlayer(pl)
+		local dist = (hrp and myHrp) and math.floor((hrp.Position - myHrp.Position).Magnitude) or 0
+		table.insert(lines, string.format("%s\n    health %d   distance %dm%s",
+			pl.Name, h and math.floor(h.Health) or 0, dist, pl == LP and "   (you)" or ""))
+	end
+	if #lines == 0 then lines[1] = "no players" end
+	showOutput("Players (" .. #list .. ")", table.concat(lines, "\n"))
+end
+
+local function copyText(value, label)
+	if not setclipboard then return toast("executor has no clipboard", true) end
+	setclipboard(tostring(value))
+	toast(label .. " copied")
+end
+
+local function setFpsBoost(on)
+	S.fpsboost = on
+	pcall(function() setfpscap(on and 240 or 60) end)
+	pcall(function()
+		settings().Rendering.QualityLevel = on and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
+	end)
+	if on then toast("fps cap raised") end
+end
+
+local function applyMaxHealth()
+	if S.god then return end
+	local _, h = char()
+	if not h then return end
+	local v = math.max(1, math.floor(S.maxhp))
+	h.MaxHealth = v
+	if h.Health > v then h.Health = v end
+end
+
+local function setBodyScale(scale)
+	local _, h = char()
+	if not h then return end
+	h.AutoScale = false
+	h.HipHeight = 0
+	h.WalkSpeed = S.speed * scale
+	h.JumpPower = S.jump * scale
+end
+
+local function spectatePlayer(pl)
+	local cam = Workspace.CurrentCamera
+	local _, h = charOfPlayer(pl)
+	if not cam or not h then return toast("target has no character", true) end
+	cam.CameraSubject = h
+	toast("spectating " .. pl.Name)
+end
+
+local function resetCamera()
+	local cam = Workspace.CurrentCamera
+	local _, h = char()
+	if cam and h then
+		cam.CameraSubject = h
+		toast("camera reset")
+	end
+end
+
+-- TARGET PICKER (players + map parts)
+local activePicker = nil
+local function closePicker()
+	if activePicker then
+		pcall(function() activePicker:Destroy() end)
+		activePicker = nil
+	end
+end
+
+local function openPicker(mode, onPick)
+	closePicker()
+	local playersOnly = mode ~= "all"
+	local overlay = Instance.new("Frame")
+	overlay.Name = "UAPicker"
+	overlay.Size = UDim2.new(1, 0, 1, 0)
+	overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	overlay.BackgroundTransparency = 0.45
+	overlay.ZIndex = 30
+	overlay.Parent = root
+	activePicker = overlay
+
+	local backdrop = Instance.new("TextButton")
+	backdrop.Name = "Backdrop"
+	backdrop.Size = UDim2.new(1, 0, 1, 0)
+	backdrop.BackgroundTransparency = 1
+	backdrop.Text = ""
+	backdrop.ZIndex = 30
+	backdrop.Parent = overlay
+	backdrop.MouseButton1Click:Connect(function() closePicker() end)
+
+	local box = Instance.new("Frame")
+	box.Size = UDim2.new(0, 380, 0, 340)
+	box.Position = UDim2.new(0.5, -190, 0.5, -170)
+	box.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+	box.ZIndex = 31
+	box.Parent = overlay
+	corner(box, 8)
+	stroke(box)
+
+	local head = Instance.new("TextLabel")
+	head.Size = UDim2.new(1, -60, 0, 24)
+	head.Position = UDim2.new(0, 12, 0, 8)
+	head.BackgroundTransparency = 1
+	head.Font = Enum.Font.GothamBold
+	head.TextSize = 13
+	head.TextColor3 = Color3.fromRGB(235, 235, 245)
+	head.TextXAlignment = Enum.TextXAlignment.Left
+	head.ZIndex = 32
+	head.Text = onPick and "Choose a player"
+		or (mode == "spectate" and "Spectate player" or (playersOnly and "Teleport to player" or "Teleport to target"))
+	head.Parent = box
+
+	local close = Instance.new("TextButton")
+	close.Size = UDim2.new(0, 24, 0, 24)
+	close.Position = UDim2.new(1, -32, 0, 8)
+	close.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+	close.Text = "x"
+	close.Font = Enum.Font.GothamBold
+	close.TextSize = 12
+	close.TextColor3 = Color3.fromRGB(230, 230, 240)
+	close.ZIndex = 32
+	close.Parent = box
+	corner(close, 5)
+	close.MouseButton1Click:Connect(function() closePicker() end)
+
+	local search = Instance.new("TextBox")
+	search.Size = UDim2.new(1, -24, 0, 26)
+	search.Position = UDim2.new(0, 12, 0, 40)
+	search.BackgroundColor3 = Color3.fromRGB(28, 28, 35)
+	search.Text = ""
+	search.PlaceholderText = "type to filter"
+	search.PlaceholderColor3 = Color3.fromRGB(100, 100, 118)
+	search.TextColor3 = Color3.fromRGB(230, 230, 240)
+	search.Font = Enum.Font.Gotham
+	search.TextSize = 12
+	search.TextXAlignment = Enum.TextXAlignment.Left
+	search.ClearTextOnFocus = false
+	search.ZIndex = 32
+	search.Parent = box
+	corner(search, 5)
+	local sp = Instance.new("UIPadding", search)
+	sp.PaddingLeft = UDim.new(0, 8)
+
+	local list = Instance.new("ScrollingFrame")
+	list.Size = UDim2.new(1, -24, 1, -118)
+	list.Position = UDim2.new(0, 12, 0, 76)
+	list.BackgroundTransparency = 1
+	list.BorderSizePixel = 0
+	list.ScrollBarThickness = 4
+	list.CanvasSize = UDim2.new(0, 0, 0, 0)
+	list.ZIndex = 31
+	list.Parent = box
+	pcall(function() list.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
+	local lay = Instance.new("UIListLayout")
+	lay.Padding = UDim.new(0, 4)
+	lay.Parent = list
+	lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		list.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 6)
+	end)
+
+	local entries = {}
+	local _, _, myHrp = char()
+
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= LP then
+			local _, _, hrp = charOfPlayer(pl)
+			local d = ""
+			if hrp and myHrp then d = "   (" .. math.floor((hrp.Position - myHrp.Position).Magnitude) .. "m)" end
+			table.insert(entries, {
+				text = "[player]  " .. pl.Name .. d,
+				act = function()
+					if onPick then return onPick(pl.Name) end
+					if mode == "spectate" then
+						spectatePlayer(pl)
+					else
+						local _, _, target = charOfPlayer(pl)
+						if not target then return toast("target has no character", true) end
+						if moveHrp(target.CFrame * CFrame.new(0, 0, 4)) then toast("teleported to " .. pl.Name) end
+					end
+				end,
+			})
+		end
+	end
+
+	if not playersOnly then
+		local seen, n = {}, 0
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			if n >= 250 then break end
+			if d:IsA("BasePart") and not charPart(d) and d.Name ~= "HumanoidRootPart" and not seen[d.Name] then
+				seen[d.Name] = true
+				n += 1
+				local part = d
+				local dist = myHrp and math.floor((part.Position - myHrp.Position).Magnitude) or 0
+				table.insert(entries, {
+					text = "[part]  " .. part.Name .. "   (" .. dist .. "m)",
+					act = function()
+						if moveHrp(part.CFrame + Vector3.new(0, 4, 0)) then toast("teleported to " .. part.Name) end
+					end,
+				})
+			end
+		end
+	end
+
+	local function clearList()
+		for _, c in ipairs(list:GetChildren()) do
+			if c ~= lay then c:Destroy() end
+		end
+	end
+
+	local function render(q)
+		clearList()
+		q = string.lower(tostring(q or ""))
+		local shown = 0
+		for _, e in ipairs(entries) do
+			if q == "" or string.find(string.lower(e.text), q, 1, true) then
+				shown += 1
+				local b = Instance.new("TextButton")
+				b.Size = UDim2.new(1, -8, 0, 26)
+				b.BackgroundColor3 = Color3.fromRGB(26, 26, 33)
+				b.Text = e.text
+				b.Font = Enum.Font.Gotham
+				b.TextSize = 12
+				b.TextXAlignment = Enum.TextXAlignment.Left
+				b.TextColor3 = Color3.fromRGB(215, 215, 230)
+				b.ZIndex = 32
+				b.Parent = list
+				corner(b, 4)
+				local bp = Instance.new("UIPadding", b)
+				bp.PaddingLeft = UDim.new(0, 8)
+				b.MouseButton1Click:Connect(function()
+					closePicker()
+					local ok, err = pcall(e.act)
+					if not ok then toast(tostring(err), true) end
+				end)
+				if shown >= 300 then break end
+			end
+		end
+		if shown == 0 then
+			local l = Instance.new("TextLabel")
+			l.Size = UDim2.new(1, -8, 0, 26)
+			l.BackgroundTransparency = 1
+			l.Text = "nothing matches"
+			l.Font = Enum.Font.Gotham
+			l.TextSize = 12
+			l.TextColor3 = Color3.fromRGB(120, 120, 138)
+			l.TextXAlignment = Enum.TextXAlignment.Left
+			l.ZIndex = 32
+			l.Parent = list
+			local lp = Instance.new("UIPadding", l)
+			lp.PaddingLeft = UDim.new(0, 8)
+		end
+	end
+
+	render("")
+	search:GetPropertyChangedSignal("Text"):Connect(function() render(search.Text) end)
+end
+
+showOutput = function(titleText, body)
+	closePicker()
+	local overlay = Instance.new("Frame")
+	overlay.Name = "UAOutput"
+	overlay.Size = UDim2.new(1, 0, 1, 0)
+	overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	overlay.BackgroundTransparency = 0.45
+	overlay.ZIndex = 30
+	overlay.Parent = root
+	activePicker = overlay
+
+	local backdrop = Instance.new("TextButton")
+	backdrop.Size = UDim2.new(1, 0, 1, 0)
+	backdrop.BackgroundTransparency = 1
+	backdrop.Text = ""
+	backdrop.ZIndex = 30
+	backdrop.Parent = overlay
+	backdrop.MouseButton1Click:Connect(function() closePicker() end)
+
+	local box = Instance.new("Frame")
+	box.Size = UDim2.new(0, 380, 0, 260)
+	box.Position = UDim2.new(0.5, -190, 0.5, -130)
+	box.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+	box.ZIndex = 31
+	box.Parent = overlay
+	corner(box, 8)
+	stroke(box)
+
+	local head = Instance.new("TextLabel")
+	head.Size = UDim2.new(1, -60, 0, 24)
+	head.Position = UDim2.new(0, 12, 0, 8)
+	head.BackgroundTransparency = 1
+	head.Font = Enum.Font.GothamBold
+	head.TextSize = 13
+	head.TextColor3 = Color3.fromRGB(235, 235, 245)
+	head.TextXAlignment = Enum.TextXAlignment.Left
+	head.Text = tostring(titleText)
+	head.ZIndex = 32
+	head.Parent = box
+
+	local close = Instance.new("TextButton")
+	close.Size = UDim2.new(0, 24, 0, 24)
+	close.Position = UDim2.new(1, -32, 0, 8)
+	close.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+	close.Text = "x"
+	close.Font = Enum.Font.GothamBold
+	close.TextSize = 12
+	close.TextColor3 = Color3.fromRGB(230, 230, 240)
+	close.ZIndex = 32
+	close.Parent = box
+	corner(close, 5)
+	close.MouseButton1Click:Connect(function() closePicker() end)
+
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Size = UDim2.new(1, -24, 1, -50)
+	scroll.Position = UDim2.new(0, 12, 0, 38)
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.ScrollBarThickness = 4
+	scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	scroll.ZIndex = 31
+	scroll.Parent = box
+	pcall(function() scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -8, 0, 0)
+	lbl.AutomaticSize = Enum.AutomaticSize.Y
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.Code
+	lbl.TextSize = 12
+	lbl.TextWrapped = true
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextYAlignment = Enum.TextYAlignment.Top
+	lbl.TextColor3 = Color3.fromRGB(215, 215, 230)
+	lbl.Text = tostring(body)
+	lbl.ZIndex = 32
+	lbl.Parent = scroll
+end
+
 -- FEATURE REGISTRATION
 add("Character", "God Mode", "toggle", false, function(v)
 	S.god = v
@@ -424,19 +875,28 @@ end)
 add("Character", "Heal", "button", nil, heal)
 add("Character", "Respawn", "button", nil, respawnSelf)
 add("Character", "Invisible", "toggle", false, function(v) S.invis = v; setInvis(v) end)
+add("Character", "Anti-AFK", "toggle", false, function(v) setAntiAfk(v) end)
+add("Character", "Anti-Void", "toggle", false, function(v) S.antivoid = v end)
+add("Character", "Sit", "toggle", false, function(v)
+	S.sit = v
+	local _, h = char()
+	if h then h.Sit = v end
+end)
+add("Character", "Max Health", "slide", 100, function(v) S.maxhp = v; applyMaxHealth() end)
+add("Character", "Body Scale", "slide", 1, function(v) setBodyScale(v) end)
 
 add("Movement", "Walk Speed", "slide", 16, function(v) S.speed = v; applySpeed() end)
 add("Movement", "Jump Power", "slide", 50, function(v) S.jump = v; applyJump() end)
 add("Movement", "Infinite Jump", "toggle", false, function(v) S.infjump = v end)
 add("Movement", "Fly", "toggle", false, function(v)
 	local _, _, hrp = char()
-	if not hrp then
+	if v and not hrp then
 		toast("no character", true)
 		S.fly = false
 		return
 	end
 	S.fly = v
-	hrp.Anchored = v
+	if hrp then hrp.Anchored = v end
 	if v then
 		flyBG = Instance.new("BodyGyro")
 		flyBG.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
@@ -468,6 +928,11 @@ add("Movement", "Noclip", "toggle", false, function(v)
 		end
 	end
 end)
+add("Movement", "Teleport To...", "button", nil, function() openPicker("players") end)
+add("Movement", "Teleport To Mouse", "button", nil, tpToMouse)
+add("Movement", "Click Teleport", "toggle", false, function(v) setClickTp(v) end)
+add("Movement", "Sprint (hold Shift)", "toggle", false, function(v) setSprint(v) end)
+add("Movement", "Fly Speed", "slide", 60, function(v) S.flyspeed = v end)
 
 add("World", "Fullbright", "toggle", false, function(v) S.fullbright = v; setFullbright(v) end)
 add("World", "X-Ray", "toggle", false, function(v) S.xray = v; setXray(v) end)
@@ -476,27 +941,40 @@ add("World", "Gravity", "slide", 196.2, function(v)
 	pcall(function() Workspace.Gravity = v end)
 end)
 add("World", "Camera FOV", "slide", 70, function(v) S.fov = v; applyFov() end)
+add("World", "Time of Day", "slide", 14, function(v)
+	S.clock = v
+	pcall(function() Lighting.ClockTime = v end)
+end)
+add("World", "Remove Fog", "toggle", false, function(v)
+	S.fog = v
+	pcall(function() Lighting.FogEnd = v and 1e6 or 100000 end)
+end)
+add("World", "Brightness", "slide", 2, function(v)
+	pcall(function() Lighting.Brightness = v end)
+end)
+add("World", "Disable Shadows", "toggle", false, function(v)
+	pcall(function() Lighting.GlobalShadows = not v end)
+end)
 
 add("Players", "Player ESP", "toggle", false, function(v)
 	S.esp = v
 	dropEsp()
 	if v and not Drawing then toast("executor has no Drawing API", true) end
 end)
-add("Players", "Teleport To", "select", nil, function(target)
-	local _, _, hrp = char()
-	if not hrp then return end
-	if typeof(target) == "Instance" and target:IsA("BasePart") then
-		hrp.CFrame = target.CFrame + Vector3.new(0, 3, 0)
-	elseif typeof(target) == "Player" and target.Character then
-		local other = target.Character:FindFirstChild("HumanoidRootPart")
-		if other then hrp.CFrame = other.CFrame end
-	end
-	toast("teleported")
-end)
+add("Players", "Player List", "button", nil, playerList)
+add("Players", "Teleport To Player", "button", nil, function() openPicker("players") end)
+add("Players", "Teleport To Part", "button", nil, function() openPicker("all") end)
+add("Players", "Spectate Player", "button", nil, function() openPicker("spectate") end)
+add("Players", "Reset Camera", "button", nil, resetCamera)
 
 add("Extras", "Copy Position", "button", nil, copyPosition)
+add("Extras", "Copy Job ID", "button", nil, function() copyText(game.JobId, "job id") end)
+add("Extras", "Copy Place ID", "button", nil, function() copyText(game.PlaceId, "place id") end)
 add("Extras", "Server Hop", "button", nil, serverHop)
 add("Extras", "Rejoin", "button", nil, rejoin)
+add("Extras", "Hide Panel", "button", nil, function() gui.Enabled = false end)
+add("Extras", "Hide Other GUIs", "toggle", false, function(v) setGuiHide(v) end)
+add("Extras", "FPS Boost", "toggle", false, function(v) setFpsBoost(v) end)
 add("Extras", "Reload Admin", "button", nil, function()
 	_G.__UA_core.unload()
 	loadstring(game:HttpGet("https://raw.githubusercontent.com/nangningtung/universal-admin/main/UniversalAdmin.lua"))()
@@ -591,6 +1069,10 @@ local SLIDE_RANGE = {
 	["Jump Power"] = { 1, 500 },
 	["Camera FOV"] = { 30, 120 },
 	["Gravity"] = { 0, 300 },
+	["Max Health"] = { 1, 1000 },
+	["Time of Day"] = { 0, 24 },
+	["Fly Speed"] = { 10, 400 },
+	["Brightness"] = { 0, 5 },
 }
 
 local function buildSlider(page, f)
@@ -656,115 +1138,11 @@ local function buildSlider(page, f)
 	return row
 end
 
--- TELEPORT PICKER
-local pickers = {}
-local function buildSelect(page, f)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -8, 0, 32)
-	row.BackgroundColor3 = Color3.fromRGB(23, 23, 29)
-	attach(page, row)
-	corner(row, 6)
-
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 1, 0)
-	btn.BackgroundTransparency = 1
-	btn.Text = f.name .. "  >"
-	btn.Font = Enum.Font.GothamMedium
-	btn.TextSize = 13
-	btn.TextXAlignment = Enum.TextXAlignment.Left
-	btn.TextColor3 = Color3.fromRGB(220, 220, 235)
-	btn.Parent = row
-	local p = Instance.new("UIPadding", btn)
-	p.PaddingLeft = UDim.new(0, 10)
-
-	local panel = Instance.new("Frame")
-	panel.Size = UDim2.new(1, -8, 0, 190)
-	panel.BackgroundColor3 = Color3.fromRGB(13, 13, 17)
-	panel.BorderSizePixel = 0
-	panel.Visible = false
-	panel.ZIndex = 8
-	panel.Parent = page
-	corner(panel, 6)
-	stroke(panel)
-	pickers[panel] = true
-
-	local scroll = Instance.new("ScrollingFrame")
-	scroll.Size = UDim2.new(1, 0, 1, 0)
-	scroll.BackgroundTransparency = 1
-	scroll.ScrollBarThickness = 4
-	scroll.Parent = panel
-	local lay = Instance.new("UIListLayout", scroll)
-	lay.Padding = UDim.new(0, 3)
-	local pad = Instance.new("UIPadding", scroll)
-	pad.PaddingLeft = UDim.new(0, 5)
-	pad.PaddingTop = UDim.new(0, 5)
-	lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-		scroll.CanvasSize = UDim2.new(0, 0, 0, lay.AbsoluteContentSize.Y + 8)
-	end)
-
-	local function entry(text, value)
-		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(1, -8, 0, 24)
-		b.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
-		b.Text = text
-		b.Font = Enum.Font.Gotham
-		b.TextSize = 12
-		b.TextXAlignment = Enum.TextXAlignment.Left
-		b.TextColor3 = Color3.fromRGB(210, 210, 225)
-		b.ZIndex = 9
-		b.Parent = scroll
-		corner(b, 4)
-		local bp = Instance.new("UIPadding", b)
-		bp.PaddingLeft = UDim.new(0, 8)
-		b.MouseButton1Click:Connect(function()
-			local ok, err = pcall(f.onChange, value)
-			if not ok then toast(tostring(err), true) end
-			panel.Visible = false
-		end)
-	end
-
-	local function fill()
-		for _, c in ipairs(scroll:GetChildren()) do
-			if c ~= lay and c ~= pad then c:Destroy() end
-		end
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LP then entry(plr.Name .. " (player)", plr) end
-		end
-		local n = 0
-		for _, d in ipairs(Workspace:GetDescendants()) do
-			if n >= 150 then break end
-			if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and not charPart(d) then
-				entry(d.Name, d)
-				n += 1
-			end
-		end
-		if n == 0 then
-			local l = Instance.new("TextLabel")
-			l.Size = UDim2.new(1, -8, 0, 24)
-			l.BackgroundTransparency = 1
-			l.Text = "no parts found"
-			l.TextColor3 = Color3.fromRGB(110, 110, 128)
-			l.Font = Enum.Font.Gotham
-			l.TextSize = 12
-			l.ZIndex = 9
-			l.Parent = scroll
-		end
-	end
-
-	btn.MouseButton1Click:Connect(function()
-		for pg in pairs(pickers) do pg.Visible = false end
-		fill()
-		panel.Visible = true
-	end)
-	return row
-end
-
 for _, f in ipairs(features) do
 	local page = pages[f.cat]
 	local row
 	if f.kind == "toggle" then row = buildToggle(page, f)
 	elseif f.kind == "slide" then row = buildSlider(page, f)
-	elseif f.kind == "select" then row = buildSelect(page, f)
 	else row = buildButton(page, f.name, f.onChange) end
 	rowByFeature[f] = row
 end
@@ -778,7 +1156,6 @@ searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 			row.Visible = false
 		end
 	end
-	for pg in pairs(pickers) do pg.Visible = false end
 end)
 
 -- SERVER BRIDGE
@@ -853,7 +1230,7 @@ local function dialog(titleText, fields, onConfirm)
 			end)
 		else
 			local t = Instance.new("TextBox")
-			t.Size = UDim2.new(1, -20, 0, 24)
+			t.Size = UDim2.new(1, field.type == "player" and -74 or -20, 0, 24)
 			t.Position = UDim2.new(0, 10, 0, 22 + i * 44 - 34)
 			t.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
 			t.Text = field.default or ""
@@ -869,6 +1246,22 @@ local function dialog(titleText, fields, onConfirm)
 			corner(t, 5)
 			local tp = Instance.new("UIPadding", t)
 			tp.PaddingLeft = UDim.new(0, 8)
+			if field.type == "player" then
+				local pick = Instance.new("TextButton")
+				pick.Size = UDim2.new(0, 46, 0, 24)
+				pick.Position = UDim2.new(1, -56, 0, 22 + i * 44 - 34)
+				pick.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
+				pick.Text = "list"
+				pick.Font = Enum.Font.GothamMedium
+				pick.TextSize = 11
+				pick.TextColor3 = Color3.fromRGB(190, 190, 210)
+				pick.ZIndex = 21
+				pick.Parent = box
+				corner(pick, 5)
+				pick.MouseButton1Click:Connect(function()
+					openPicker("name", function(name) t.Text = name end)
+				end)
+			end
 			vals[i] = t
 		end
 	end
@@ -923,7 +1316,12 @@ local function runServer(command, args)
 		end)
 		if not ok then return toast("server call failed", true) end
 		if type(res) ~= "table" then return toast("bad reply", true) end
-		toast(res.msg or "done", not res.ok)
+		local msg = tostring(res.msg or "done")
+		if string.find(msg, "\n") or #msg > 70 then
+			showOutput(command, msg)
+		else
+			toast(msg, not res.ok)
+		end
 	end)
 end
 
@@ -1069,7 +1467,7 @@ track(RunService.RenderStepped:Connect(function(dt)
 			if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
 			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
 			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
-			if dir.Magnitude > 0 then hrp.CFrame += dir.Unit * S.speed * dt * 3 end
+			if dir.Magnitude > 0 then hrp.CFrame += dir.Unit * S.flyspeed * dt * 3 end
 		end
 	end
 	if S.esp then stepEsp() end
@@ -1094,9 +1492,22 @@ track(LP.CharacterAdded:Connect(function()
 	applySpeed()
 	applyJump()
 	applyFov()
+	applyMaxHealth()
 	local _, h = char()
 	if h and S.god then h.MaxHealth = math.huge; h.Health = math.huge end
 	if S.invis then setInvis(true) end
+	if S.fly then
+		local _, _, hrp = char()
+		if hrp then
+			hrp.Anchored = true
+			if S.antivoid then
+				local hrpPos = hrp.Position
+				if hrpPos.Y < -100 then
+					hrp.CFrame = CFrame.new(hrpPos.X, 100, hrpPos.Z)
+				end
+			end
+		end
+	end
 end))
 
 local mobile = Instance.new("TextButton")
@@ -1115,11 +1526,14 @@ mobile.MouseButton1Click:Connect(function() gui.Enabled = not gui.Enabled end)
 applySpeed()
 applyJump()
 applyFov()
+applyMaxHealth()
+pcall(function() Lighting.ClockTime = S.clock end)
 
 show("Character")
 pcall(buildServerCategory)
 
 local function unload()
+	closePicker()
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	conns = {}
 	dropEsp()

@@ -4,7 +4,7 @@ Roblox admin panel in two parts:
 
 | Part | File | Where | Gives you |
 |---|---|---|---|
-| Client | `UniversalAdmin.lua` | executor, any map | local admin: god, fly, speed, ESP, teleport |
+| Client | `UniversalAdmin.lua` | executor, any map | local admin: god, fly, speed, ESP, teleport, body scale, anti-void |
 | Server | `Server/UniversalAdminServer.lua` | `ServerScriptService` | real server admin: kick, ban, bring, goto, freeze, server-wide actions |
 
 The client works alone. The server part is optional and only unlocks when the place has it installed.
@@ -42,12 +42,12 @@ Bans are keyed by user id, enforced on join, and persist through DataStore when 
 
 ## Categories
 
-**Character** god mode, heal, respawn, invisible
-**Movement** walk speed, jump power, infinite jump, fly, noclip
-**World** fullbright, X-ray, gravity, camera FOV
-**Players** ESP, teleport picker, plus server kick/ban/bring/goto/kill/heal/respawn/freeze/god/speed/jump/give tool when the server part is online
-**Server** teleport all, announce, shutdown, ban list
-**Extras** copy position, server hop, rejoin, reload, unload
+**Character** god mode, heal, respawn, invisible, anti-afk, anti-void, body scale  
+**Movement** walk speed, jump power, infinite jump, fly, noclip, click teleport, sprint, fly speed  
+**World** fullbright, X-ray, gravity, camera FOV, remove fog, brightness, disable shadows  
+**Players** ESP, teleport picker, plus server kick/ban/bring/goto/kill/heal/respawn/freeze/god/speed/jump/give tool when the server part is online  
+**Server** teleport all, announce, shutdown, ban list  
+**Extras** copy position, copy job ID, copy place ID, server hop, rejoin, hide panel, hide other GUIs, FPS boost, unload admin
 
 Search box filters inside the current category.
 

@@ -325,6 +325,129 @@ cmd({ name = "Ban List", category = "Server", run = function()
 	return true, table.concat(out, "\n")
 end })
 
+cmd({ name = "Unfreeze", category = "Players", args = { { "player", "player" } }, run = function(_, a)
+	local list = targets(a[1])
+	if #list == 0 then return false, "no target" end
+	for _, pl in ipairs(list) do
+		local _, _, hrp = charOf(pl)
+		if hrp then hrp.Anchored = false end
+	end
+	return true, "unfroze " .. names(list)
+end })
+
+cmd({ name = "Damage", category = "Players", args = { { "player", "player" }, { "amount", "number", "min:1", "max:100000", "default:25" } }, run = function(_, a)
+	local list = targets(a[1])
+	if #list == 0 then return false, "no target" end
+	local amount = tonumber(a[2]) or 25
+	for _, pl in ipairs(list) do
+		local _, h = charOf(pl)
+		if h then h.Health = math.max(0, h.Health - amount) end
+	end
+	return true, "damaged " .. names(list) .. " by " .. amount
+end })
+
+cmd({ name = "Set Health", category = "Players", args = { { "player", "player" }, { "value", "number", "min:1", "max:1000000", "default:100" } }, run = function(_, a)
+	local list = targets(a[1])
+	if #list == 0 then return false, "no target" end
+	local v = math.max(1, tonumber(a[2]) or 100)
+	for _, pl in ipairs(list) do
+		local _, h = charOf(pl)
+		if h then
+			h.MaxHealth = math.max(h.MaxHealth, v)
+			h.Health = v
+		end
+	end
+	return true, "health " .. v .. " on " .. names(list)
+end })
+
+cmd({ name = "Slap", category = "Players", args = { { "player", "player" } }, run = function(_, a)
+	local pl = findPlayer(a[1])
+	if not pl then return false, "player not found" end
+	local _, _, hrp = charOf(pl)
+	if not hrp then return false, "no character" end
+	pcall(function()
+		hrp.AssemblyLinearVelocity = Vector3.new(math.random(-100, 100), 140, math.random(-100, 100))
+	end)
+	return true, "slapped " .. pl.Name
+end })
+
+cmd({ name = "Explode", category = "Players", args = { { "player", "player" } }, run = function(_, a)
+	local list = targets(a[1])
+	if #list == 0 then return false, "no target" end
+	for _, pl in ipairs(list) do
+		local _, _, hrp = charOf(pl)
+		if hrp then
+			local e = Instance.new("Explosion")
+			e.Position = hrp.Position
+			e.BlastRadius = 10
+			e.BlastPressure = 400000
+			e.DestroyJointRadiusPercent = 0
+			e.Parent = workspace
+		end
+	end
+	return true, "exploded " .. names(list)
+end })
+
+cmd({ name = "Team", category = "Players", args = { { "player", "player" }, { "team", "text" } }, run = function(_, a)
+	local list = targets(a[1])
+	if #list == 0 then return false, "no target" end
+	local wanted = string.lower(tostring(a[2] or ""))
+	local teams = game:GetService("Teams")
+	for _, t in ipairs(teams:GetChildren()) do
+		if string.lower(t.Name) == wanted then
+			for _, pl in ipairs(list) do pl.Team = t end
+			return true, "moved " .. names(list) .. " to " .. t.Name
+		end
+	end
+	local have = {}
+	for _, t in ipairs(teams:GetChildren()) do table.insert(have, t.Name) end
+	return false, "team not found. available: " .. (#have > 0 and table.concat(have, ", ") or "none")
+end })
+
+cmd({ name = "Bring All", category = "Server", run = function(ctx)
+	local _, _, mine = charOf(ctx)
+	if not mine then return false, "no character" end
+	local n = 0
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= ctx then
+			local _, _, hrp = charOf(pl)
+			if hrp then
+				hrp.CFrame = mine.CFrame * CFrame.new(math.random(-4, 4), 0, math.random(-4, 4))
+				n += 1
+			end
+		end
+	end
+	return true, "brought " .. n .. " player(s)"
+end })
+
+cmd({ name = "Purge", category = "Server", run = function(ctx)
+	local n = 0
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= ctx then
+			pcall(function() kick(pl, "purged by admin") end)
+			n += 1
+		end
+	end
+	return true, "purged " .. n .. " player(s)"
+end })
+
+cmd({ name = "Server Info", category = "Server", run = function()
+	local n = 0
+	for _ in pairs(CMDS) do n += 1 end
+	local banCount = 0
+	for _ in pairs(bans) do banCount += 1 end
+	local lines = {
+		"place id: " .. tostring(game.PlaceId),
+		"job id: " .. tostring(game.JobId),
+		"players: " .. tostring(#Players:GetPlayers()) .. " / " .. tostring(Players.MaxPlayers),
+		"server commands: " .. tostring(n),
+		"banned ids: " .. tostring(banCount),
+		"uptime: " .. tostring(math.floor(os.clock())) .. "s",
+		"version: v4.0",
+	}
+	return true, table.concat(lines, "\n")
+end })
+
 -- RATE LIMIT
 local bucket = {}
 local function allow(pl)
