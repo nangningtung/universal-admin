@@ -47,7 +47,7 @@ Bans are keyed by user id, enforced on join, and persist through DataStore when 
 **World** fullbright, X-ray, gravity, camera FOV, remove fog, brightness, disable shadows  
 **Players** ESP, teleport picker, plus server kick/ban/bring/goto/kill/heal/respawn/freeze/god/speed/jump/give tool when the server part is online  
 **Server** teleport all, announce, shutdown, ban list  
-**Extras** copy position, copy job ID, copy place ID, server hop, rejoin, hide panel, hide other GUIs, FPS boost, unload admin
+**Violence District** gun, ragdoll, give tool, kill all
 
 Search box filters inside the current category.
 

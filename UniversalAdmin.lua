@@ -37,7 +37,7 @@ local S = {
 	esp = false, xray = false, infjump = false, clicktp = false, fog = false,
 	sprint = false, guihide = false, fpsboost = false, sit = false,
 	speed = 16, jump = 50, fov = 70, gravity = 196.2, maxhp = 100, clock = 14, flyspeed = 60,
-	bodyscale = 1, antivoid = false,
+	bodyscale = 1, antivoid = false, ragdoll = false,
 }
 local conns = {}
 local flyBG
@@ -555,6 +555,24 @@ local function applyMaxHealth()
 	if h.Health > v then h.Health = v end
 end
 
+local function killAllPlayers()
+	local _, _, myHrp = char()
+	local list = Players:GetPlayers()
+	for _, pl in ipairs(list) do
+		if pl ~= LP then
+			local _, _, hrp = charOfPlayer(pl)
+			if hrp and myHrp then
+				hrp.CFrame = myHrp.CFrame * CFrame.new(0, 0, 0)
+				local h = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
+				if h then
+					h.Health = 0
+				end
+			end
+		end
+	end
+	toast("Killed all players")
+end
+
 local function setBodyScale(scale)
 	local _, h = char()
 	if not h then return end
@@ -980,6 +998,12 @@ add("Extras", "Reload Admin", "button", nil, function()
 	loadstring(game:HttpGet("https://raw.githubusercontent.com/nangningtung/universal-admin/main/UniversalAdmin.lua"))()
 end)
 add("Extras", "Unload Admin", "button", nil, function() _G.__UA_core.unload() end)
+
+-- VIOLENCE DISTRICT CATEGORY
+add("Violence District", "Gun", "button", nil, function() toast("Gun feature - coming soon", true) end)
+add("Violence District", "Ragdoll", "toggle", false, function(v) S.ragdoll = v end)
+add("Violence District", "Give Tool", "button", nil, function() toast("Tool give - coming soon", true) end)
+add("Violence District", "Kill All", "button", nil, function() killAllPlayers() end)
 
 -- ROW BUILDERS
 local rowByFeature = {}
